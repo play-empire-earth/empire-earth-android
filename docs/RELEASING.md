@@ -43,6 +43,16 @@ wrangler pages deploy SITE --project-name ee-android --branch main
 `RUNPATH $ORIGIN` with `patchelf`. Sources: the Termux packages of those versions
 ([termux-packages](https://github.com/termux/termux-packages)).
 
+## Tests
+
+```sh
+./gradlew :app:testDebugUnitTest                            # gestures, tar extraction, sound pump
+./gradlew :app:connectedDebugAndroidTest                    # GameAudio on a device or emulator
+```
+
+`GameAudioDeviceTest#holdForHostFeed` (`-e holdSeconds N`) keeps the app's sound FIFO playing so a host can feed it
+the real game's sound with `adb exec-in run-as com.aryanpoonacha.empireearth sh -c 'cat > files/x/snd'`.
+
 ## Testing on a phone
 
 `touchtest` injects real two-finger touch (adb's `input` has one finger):

@@ -7,6 +7,7 @@ Verified on a physical Pixel 9a (Tensor G4, 8 GB, Android 16). Download page: ht
                          └ Ubuntu arm64 rootfs ─ Xvfb + Mesa llvmpipe ─ Box64 ─ Wine 11 (new WoW64) ─ Empire Earth.exe
     framebuffer file (Xvfb -fbdir) → GameView (OpenGL ES texture, 4:3 letterbox)
     touch → Gestures → GameInput: cursor written into the game's memory, buttons and keys through XTEST
+    Wine → ALSA → FIFO (/tmp/snd) → GameAudio → AudioTrack
 
 ## Player flow
 
@@ -42,12 +43,28 @@ Each fails without a useful error. `Session.kt` and the packs apply all of them.
 | Setting | Without it |
 |---|---|
 | Wine virtual desktop (`explorer /desktop=EE,1024x768`) | no usable display mode; crash before the menu |
-| An audio output device (null ALSA sink, `/etc/asound.conf` in the rootfs) | the game exits silently |
+| An audio output device (ALSA into the app's FIFO, `/etc/asound.conf` in the rootfs) | the game exits silently |
 | `BOX64_DYNAREC_X87DOUBLE=1` | menus draw, the 3D world is black |
 | The game's `Music Enabled` option 0 (reset before every start) | Wine `dmime` page fault 7–9 minutes into a match under Box64 |
 | `redist/` (Miles sound providers) kept in the game folder | page fault in `Miles Sound System Mixer.dll` about 2 minutes in |
 
 `FASTROUND`, `FASTNAN` and `X87_NO80BITS` stay off as the fidelity baseline requires.
+
+## Sound
+
+Wine plays through ALSA. `Session` writes the rootfs's `/etc/asound.conf` before every start:
+
+    pcm.!default { type plug; slave { pcm "ee"; format S16_LE; rate 48000; channels 2 } }
+    pcm.ee { type file; slave.pcm { type null }; file "/tmp/snd"; format "raw" }
+
+`plug` converts whatever Wine plays to 48 kHz 16-bit stereo, `file` writes it into a FIFO and `null` stands in for a
+sound card. `GameAudio` creates the FIFO, opens it read-write (the game's open never waits for a reader and the read
+never sees end-of-file between streams), shrinks the pipe to 16 KiB and plays it through an `AudioTrack`. The null
+device has no clock, so the AudioTrack sets the pace: a full pipe makes Wine wait. Sound mutes while the game is off
+screen and the volume keys set it.
+
+The game's music stays off: under Box64, Wine's DirectMusic (`dmime`) page-faults 7–9 minutes into a match.
+Sound effects, voices and the intro movies play.
 
 ## Why target SDK 28
 
@@ -62,9 +79,19 @@ execute files there (the same reason Termux targets 28). It installs fine from a
   Game and hold-Menu → Quit both return to the app's Play screen with no processes left.
 - `./gradlew :app:testDebugUnitTest`: 8 tests pass.
 
+## Sound verified on 2026-11-11 (no phone yet)
+
+- Desktop Wine 11 with the app's ALSA configuration: intro movies, menu clicks, match ambience and unit voices reach
+  the FIFO at the playing speed, with no gaps once the stream opens.
+- The phone runtime (the published packs: Box64, Wine, Ubuntu arm64 ALSA) under qemu-aarch64 with the app's
+  configuration: the intro's sound reaches the FIFO.
+- Android 17 emulator: `GameAudioDeviceTest` passes (3 s of sound written at the playing speed, prompt stop), and the
+  real game's sound fed into the app's FIFO comes out of the emulator's speaker (envelope correlation 0.80).
+- Not yet on a physical phone; the emulator cannot run proot (its ARM translation does not support ptrace).
+
 ## Known limits
 
-- No sound yet (null audio device).
+- No music: the game's music option stays off (see Sound).
 - Single player only. The game's Multiplayer button opens the old Sierra online screen, which freezes under the
   app (deadlock in the online add-on); hold Menu to quit.
 - Software rendering: matches load in under a minute when the phone has free memory, much slower when it has not.
