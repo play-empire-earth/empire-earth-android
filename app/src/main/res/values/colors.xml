@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ee_night">#FF15110B</color>
+    <color name="ee_gold">#FFD9B45A</color>
+    <color name="ee_parchment">#FFEDE0C0</color>
+    <color name="ee_icon_bg">#FF2A1E10</color>
+</resources>

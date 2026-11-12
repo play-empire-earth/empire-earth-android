@@ -1,0 +1,75 @@
+<h1 align="center">Empire Earth for Android</h1>
+
+<p align="center">The original <b>Empire Earth</b> (2001) on an Android phone, with direct touch controls.</p>
+
+<p align="center">
+  <a href="https://ee-android.pages.dev"><b>Download</b></a> ·
+  <a href="docs/HOW-IT-WORKS.md">How it works</a> ·
+  <a href="docs/VERIFY.md">Verify your download</a> ·
+  <a href="https://discord.gg/dHhvsrzCQk">Discord</a>
+</p>
+
+This app does not reimplement the game. It runs your copy of the original `Empire Earth.exe` on the phone:
+Box64 translates the x86 game and Wine to ARM, Xvfb and Mesa draw it in software, and the app shows the picture
+and turns touch into the game's own mouse and keys.
+
+| | |
+|---|---|
+| Phones | Android 10 or newer, 64-bit ARM (verified on a Pixel 9a) |
+| Download | a 3 MB app, then 570 MB of game and runtime on first start (about 2.5 GB on disk) |
+| Plays | single player: random maps, campaigns, scenarios, saved games |
+| Sound | not yet |
+| Not supported | multiplayer (the game's online screen freezes under the app) |
+
+## Install
+
+1. Open https://ee-android.pages.dev on the phone and tap **Download the app**.
+2. Open `EmpireEarth.apk`. Android warns about apps from outside the Play Store and about apps built for an older
+   Android; both are expected ([why target SDK 28](docs/HOW-IT-WORKS.md#why-target-sdk-28)).
+3. Open Empire Earth, confirm you own the game and tap **Download**, then **Play**.
+
+Every release APK is also attached to this repository's [Releases](../../releases) with its SHA-256; it is the same
+file the website serves. [docs/VERIFY.md](docs/VERIFY.md) shows how to check that.
+
+## Touch
+
+| Gesture | Game input |
+|---|---|
+| Tap | left click exactly under the finger |
+| Touch and hold | right click (move, gather, attack, rally point) |
+| Drag | box select |
+| Two-finger drag | pan the map |
+| Pinch | zoom |
+| Side keys | Menu (Esc; hold to quit), keyboard, Enter, zoom, H (Capitol) |
+| Back | Esc |
+
+## What is in this repository
+
+| Path | What |
+|---|---|
+| [`app/`](app) | the Android app (Kotlin, no third-party UI code) |
+| [`app/src/main/jniLibs/`](app/src/main/jniLibs) | proot and its two libraries, prebuilt from Termux packages ([notices](THIRD-PARTY-NOTICES.md)) |
+| [`tools/`](tools) | builds the download packs and the website upload |
+| [`site/`](site) | the download page at ee-android.pages.dev |
+| [`touchtest/`](touchtest) | test-only helper that injects real multi-finger touch |
+
+No game files are in this repository or in the APK. The packs the app downloads hold the runtime (Ubuntu arm64
+userland, Box64, Wine) and the game files; you confirm you own the game before downloading.
+
+## Build
+
+```sh
+./gradlew :app:testDebugUnitTest      # unit tests
+./gradlew :app:assembleDebug          # app/build/outputs/apk/debug/app-debug.apk
+```
+
+Needs JDK 17 and the Android SDK (platform 35). Releases, packs and the website: [docs/RELEASING.md](docs/RELEASING.md).
+
+## Licence
+
+The app's own code is [GPL-3.0-or-later](LICENSE). Bundled and downloaded open-source components keep their own
+licences: [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+
+An independent, non-commercial project, not affiliated with, endorsed by or sponsored by the publishers or rights
+holders of Empire Earth. Use requires a legitimately obtained copy of the game. Empire Earth is a trademark of its
+owners and is used only to describe what the player's own copy is.

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- On-device test helper, never shipped: real multi-finger touch for checking the game's gestures. It instruments
+     itself, so running it leaves the game untouched. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application android:label="EE touch test" />
+    <instrumentation android:name=".TouchInjector" android:targetPackage="com.aryanpoonacha.empireearth.touchtest" />
+</manifest>

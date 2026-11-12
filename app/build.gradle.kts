@@ -1,0 +1,56 @@
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+}
+
+android {
+    namespace = "com.aryanpoonacha.empireearth"
+    compileSdk = 35
+
+    defaultConfig {
+        applicationId = "com.aryanpoonacha.empireearth"
+        minSdk = 29
+        // 28 on purpose: the game runs from the app's data directory under proot, and Android only lets apps
+        // that target 28 or lower execute files there (the same reason Termux targets 28).
+        targetSdk = 28
+        versionCode = 1
+        versionName = "1.0"
+        ndk { abiFilters += "arm64-v8a" }
+        buildConfigField("String", "PACKS_URL", "\"https://ee-android.pages.dev/v1/\"")
+    }
+
+    signingConfigs {
+        create("release") {
+            // Supplied by the person publishing a release; the keystore never enters Git.
+            System.getenv("EE_KEYSTORE")?.let {
+                storeFile = file(it)
+                storePassword = System.getenv("EE_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("EE_KEY_ALIAS") ?: "empire-earth"
+                keyPassword = System.getenv("EE_KEYSTORE_PASSWORD")
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = false
+            signingConfig = if (System.getenv("EE_KEYSTORE") != null) signingConfigs["release"] else signingConfigs["debug"]
+        }
+    }
+
+    buildFeatures { buildConfig = true }
+    packaging { jniLibs { useLegacyPackaging = true } }   // proot and its loader must exist as real files
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    kotlinOptions { jvmTarget = "17" }
+    lint { disable += "ExpiredTargetSdkVersion" }
+    testOptions { unitTests.isReturnDefaultValues = true }
+}
+
+dependencies {
+    implementation("com.github.luben:zstd-jni:1.5.6-9@aar")
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("com.github.luben:zstd-jni:1.5.6-9")
+}
