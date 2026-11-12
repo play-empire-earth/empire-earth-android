@@ -95,3 +95,13 @@ execute files there (the same reason Termux targets 28). It installs fine from a
 - Single player only. The game's Multiplayer button opens the old Sierra online screen, which freezes under the
   app (deadlock in the online add-on); hold Menu to quit.
 - Software rendering: matches load in under a minute when the phone has free memory, much slower when it has not.
+
+## Campaign selection
+
+All 29 historical campaign missions are selectable from the first launch; the tutorial already lists all eight
+lessons. `campaigns.tsv` binds the shipped campaign archives to their native scenario names and signed checksums.
+The pack builder seeds native selection records for new installations. Before each launch, the app also fills
+missing selection records in every local user profile, so existing installations receive the same defaults.
+Existing civilization records and points remain intact, with an original `.ssa.before-unlock` backup made before
+the first update. Newly selectable missions receive a neutral civilization and zero earned points; unlocking
+selection does not grant campaign rewards. Saved games and original game assets are untouched.

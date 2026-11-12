@@ -7,6 +7,7 @@ import java.io.File
 
 /** Where everything lives inside the app's private storage. */
 class Dirs(context: Context) {
+    val campaigns: String = context.assets.open("campaigns.tsv").bufferedReader().use { it.readText() }
     val files: File = context.filesDir
     val nativeLibs = File(context.applicationInfo.nativeLibraryDir)
     val rootfs = File(files, "rootfs")
@@ -83,6 +84,7 @@ class Session(private val dirs: Dirs) {
         listOf(dirs.frames, dirs.home, dirs.logs, dirs.prootTmp, File(dirs.tmp, ".X11-unix")).forEach { it.mkdirs() }
         Os.chmod(File(dirs.tmp, ".X11-unix").path, "1777".toInt(8))
         dirs.xSocket.delete(); File(dirs.tmp, ".X$DISPLAY-lock").delete(); dirs.framebuffer.delete()
+        Campaigns.install(File(dirs.prefix, "drive_c/Empire Earth"), dirs.campaigns)
         musicOff()
         File(dirs.rootfs, "etc/asound.conf").writeText(GameAudio.ASOUND)
         audio.start()
