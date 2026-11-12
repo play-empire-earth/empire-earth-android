@@ -13,8 +13,9 @@ android {
         // 28 on purpose: the game runs from the app's data directory under proot, and Android only lets apps
         // that target 28 or lower execute files there (the same reason Termux targets 28).
         targetSdk = 28
-        versionCode = 2
-        versionName = "1.1"
+        // Build 2 was a private sound preview. Existing installs must be able to update.
+        versionCode = 3
+        versionName = "1.0"
         ndk { abiFilters += "arm64-v8a" }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "PACKS_URL", "\"https://ee-android.pages.dev/v1/\"")

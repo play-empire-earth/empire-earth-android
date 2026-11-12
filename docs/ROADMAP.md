@@ -2,12 +2,11 @@
 
 ## Done
 
-- 1.0: the original game on Android phones with direct touch (tap, hold, drag, two-finger pan and pinch).
-- 1.1: sound effects and voices.
+- 1.0: the original game on Android phones with direct touch (tap, hold, drag, two-finger pan and pinch), sound effects and unit voices.
 
 ## Next
 
-- Verify 1.1's sound on physical phones beyond the development device.
+- Verify sound on physical phones beyond the development device.
 - The game's music, once Wine's DirectMusic stops crashing under Box64.
 - Faster match loading on phones with less free memory.
 
