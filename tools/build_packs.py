@@ -15,6 +15,8 @@ Needs `zstd` and `aarch64-linux-gnu-gcc` (for the Box64 launcher, run-box64.c). 
 import hashlib, io, json, os, subprocess, sys, tarfile, tempfile, threading
 from pathlib import Path
 
+from campaign_defaults import defaults
+
 PART = 24 << 20
 
 # The game exits silently when Windows reports no audio output device; a null ALSA sink is enough.
@@ -120,8 +122,13 @@ def main():
         # Not part of the game: a log, autosaves and an unused DirectDraw wrapper. (redist/ holds the Miles sound
         # providers; without it the game crashes in its mixer a couple of minutes in.)
         unused = ('0_Error.log', 'ddraw.dll', 'ddraw_.dll')
-        for p, n in entries(game, 'Empire Earth', skip=lambda rel: rel in unused or rel.startswith('Data/Saved Games/')):
+        seeds = list(defaults())
+        seed_names = {name for _, _, name, _ in seeds}
+        for p, n in entries(game, 'Empire Earth', skip=lambda rel: rel in unused or rel.startswith('Data/Saved Games/') or (rel.startswith('Users/default/') and Path(rel).name in seed_names)):
             add(tar, p, n)
+        for campaign, expected_sha, name, data in seeds:
+            assert hashlib.sha256((game / 'Data/Campaigns' / f'{campaign}.ssa').read_bytes()).hexdigest() == expected_sha
+            add_bytes(tar, f'Empire Earth/Users/default/{name}', data)
 
     manifest = {'schema': 1, 'packs': [pack(out, 'runtime', runtime), pack(out, 'prefix', prefix), pack(out, 'game', game_files)]}
     (out / 'manifest.json').write_text(json.dumps(manifest, indent=1) + '\n')
