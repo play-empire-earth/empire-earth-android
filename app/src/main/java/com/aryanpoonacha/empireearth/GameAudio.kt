@@ -56,7 +56,7 @@ ctl.!default { type null }
         set(value) { field = value; track?.setVolume(if (value) 0f else 1f) }
 
     /** Creates the FIFO and starts playing it; call before the game starts. */
-    fun start() {
+    @Synchronized fun start() {
         stop()
         fifo.delete()
         Os.mkfifo(fifo.path, "600".toInt(8))
@@ -80,7 +80,7 @@ ctl.!default { type null }
             .setTransferMode(AudioTrack.MODE_STREAM)
             .build()
         track = t
-        muted = muted
+        t.setVolume(if (muted) 0f else 1f)        // after publishing, so a concurrent mute is never lost
         try {
             t.play()
             pump({ b, off, len -> if (running) Os.read(fd, b, off, len) else 0 }, { b, off, len -> t.write(b, off, len) })
@@ -93,7 +93,7 @@ ctl.!default { type null }
     }
 
     /** Stops playing; the game's next write to the FIFO then fails, which ALSA reports and the game ignores. */
-    fun stop() {
+    @Synchronized fun stop() {
         if (!running) return
         running = false
         fd?.let {
