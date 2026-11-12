@@ -6,6 +6,7 @@
   <a href="https://ee-android.pages.dev"><b>Download</b></a> ·
   <a href="docs/HOW-IT-WORKS.md">How it works</a> ·
   <a href="docs/VERIFY.md">Verify your download</a> ·
+  <a href="docs/ROADMAP.md">Roadmap</a> ·
   <a href="https://discord.gg/dHhvsrzCQk">Discord</a>
 </p>
 
