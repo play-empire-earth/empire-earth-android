@@ -3,7 +3,8 @@
 <p align="center">The original <b>Empire Earth</b> (2001) on an Android phone, with direct touch controls.</p>
 
 <p align="center">
-  <a href="https://ee-android.pages.dev"><b>Download</b></a> ·
+  <a href="https://github.com/play-empire-earth/empire-earth-android/releases/latest/download/EmpireEarth.apk"><b>Download the latest APK</b></a> ·
+  <a href="https://ee-android.pages.dev/">Website</a> ·
   <a href="docs/HOW-IT-WORKS.md">How it works</a> ·
   <a href="docs/VERIFY.md">Verify your download</a> ·
   <a href="docs/ROADMAP.md">Roadmap</a> ·
@@ -24,13 +25,12 @@ and turns touch into the game's own mouse and keys.
 
 ## Install
 
-1. Open https://ee-android.pages.dev on the phone and tap **Download the app**.
+1. On your phone, [download the latest APK from GitHub](https://github.com/play-empire-earth/empire-earth-android/releases/latest/download/EmpireEarth.apk). The [public website](https://ee-android.pages.dev/) serves the same APK without a GitHub sign-in.
 2. Open `EmpireEarth.apk`. Android warns about apps from outside the Play Store and about apps built for an older
    Android; both are expected ([why target SDK 28](docs/HOW-IT-WORKS.md#why-target-sdk-28)).
 3. Open Empire Earth, confirm you own the game and tap **Download**, then **Play**.
 
-Every release APK is also attached to this repository's [Releases](../../releases) with its SHA-256; it is the same
-file the website serves. [docs/VERIFY.md](docs/VERIFY.md) shows how to check that.
+The [latest release](https://github.com/play-empire-earth/empire-earth-android/releases/latest) includes the signed APK and its [SHA-256 checksum](https://github.com/play-empire-earth/empire-earth-android/releases/latest/download/EmpireEarth.apk.sha256). See [Verify your download](docs/VERIFY.md) for the signing certificate and verification steps.
 
 ## Touch
 
