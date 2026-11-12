@@ -32,7 +32,7 @@ class Dirs(context: Context) {
  * provides the display and Box64 runs Wine and `Empire Earth.exe` in a Wine virtual desktop.
  *
  * Four settings decide whether it works at all (docs/HOW-IT-WORKS.md): the virtual desktop, an audio output
- * device (the rootfs's null ALSA sink), BOX64_DYNAREC_X87DOUBLE=1 and the game's music option off.
+ * device (ALSA into [GameAudio]'s FIFO), BOX64_DYNAREC_X87DOUBLE=1 and the game's music option off.
  */
 class Session(private val dirs: Dirs) {
     companion object {
@@ -41,6 +41,7 @@ class Session(private val dirs: Dirs) {
         const val HEIGHT = 768
     }
 
+    val audio = GameAudio(File(dirs.tmp, "snd"))
     private var xvfb: Process? = null
     private var game: Process? = null
     @Volatile var exitCode: Int? = null; private set
@@ -83,6 +84,8 @@ class Session(private val dirs: Dirs) {
         Os.chmod(File(dirs.tmp, ".X11-unix").path, "1777".toInt(8))
         dirs.xSocket.delete(); File(dirs.tmp, ".X$DISPLAY-lock").delete(); dirs.framebuffer.delete()
         musicOff()
+        File(dirs.rootfs, "etc/asound.conf").writeText(GameAudio.ASOUND)
+        audio.start()
         xvfb = proot(true, "/ee", "/usr/bin/Xvfb", ":$DISPLAY", "-screen", "0", "${WIDTH}x${HEIGHT}x24", "-nolisten", "tcp",
             "-nolock", "-fp", "built-ins", "-fbdir", "/ee/fb")
             .redirectErrorStream(true).redirectOutput(File(dirs.logs, "xvfb.log")).start()
@@ -133,5 +136,6 @@ class Session(private val dirs: Dirs) {
             if (round == 0) Thread.sleep(800)
         }
         xvfb = null; game = null
+        audio.stop()
     }
 }

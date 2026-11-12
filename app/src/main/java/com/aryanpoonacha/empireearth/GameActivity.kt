@@ -5,6 +5,7 @@ import android.app.Activity
 import android.content.Context
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
+import android.media.AudioManager
 import android.os.Bundle
 import android.text.InputType
 import android.view.Gravity
@@ -33,6 +34,7 @@ class GameActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        volumeControlStream = AudioManager.STREAM_MUSIC           // the volume keys set the game's sound
         MainActivity.showOverLockForTests(this)
         dirs = Dirs(this)
         if (!GameService.running) GameService.start(this)
@@ -75,8 +77,8 @@ class GameActivity : Activity() {
         }
     }
 
-    override fun onResume() { super.onResume(); view.onResume() }
-    override fun onPause() { view.onPause(); super.onPause() }
+    override fun onResume() { super.onResume(); view.onResume(); GameService.session?.audio?.muted = false }
+    override fun onPause() { GameService.session?.audio?.muted = true; view.onPause(); super.onPause() }
 
     override fun onDestroy() {
         GameService.removeOnExit(onExit)

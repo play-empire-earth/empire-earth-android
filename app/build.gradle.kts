@@ -13,9 +13,10 @@ android {
         // 28 on purpose: the game runs from the app's data directory under proot, and Android only lets apps
         // that target 28 or lower execute files there (the same reason Termux targets 28).
         targetSdk = 28
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1"
         ndk { abiFilters += "arm64-v8a" }
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "PACKS_URL", "\"https://ee-android.pages.dev/v1/\"")
     }
 
@@ -53,4 +54,6 @@ dependencies {
     implementation("com.github.luben:zstd-jni:1.5.6-9@aar")
     testImplementation("junit:junit:4.13.2")
     testImplementation("com.github.luben:zstd-jni:1.5.6-9")
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
 }

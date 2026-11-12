@@ -156,6 +156,6 @@ class MainActivity : Activity() {
             "Open-source components: proot (GPL-2.0), talloc (LGPL-3.0), libandroid-shmem (BSD-3-Clause), " +
             "Box64 (MIT), Wine (LGPL-2.1), Mesa (MIT), X.Org Xvfb (MIT/X11), glibc (LGPL-2.1), Ubuntu packages " +
             "(their own licences), zstd-jni (BSD-2-Clause). Source: the projects' public repositories; the versions " +
-            "used are listed in the app's repository.\n\nNo sound yet. Single player only."
+            "used are listed in the app's repository.\n\nSingle player only. The game's music stays off; sound effects and voices play."
     }
 }

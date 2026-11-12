@@ -18,7 +18,7 @@ and turns touch into the game's own mouse and keys.
 | Phones | Android 10 or newer, 64-bit ARM (verified on a Pixel 9a) |
 | Download | a 3 MB app, then 570 MB of game and runtime on first start (about 2.5 GB on disk) |
 | Plays | single player: random maps, campaigns, scenarios, saved games |
-| Sound | not yet |
+| Sound | sound effects and voices; the game's music option stays off ([why](docs/HOW-IT-WORKS.md#sound)) |
 | Not supported | multiplayer (the game's online screen freezes under the app) |
 
 ## Install
