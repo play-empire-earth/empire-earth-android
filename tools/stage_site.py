@@ -17,6 +17,9 @@ for pack in manifest['packs']:
 shutil.rmtree(out, ignore_errors=True)
 shutil.copytree(Path(__file__).resolve().parents[1] / 'site', out)
 shutil.copytree(packs, out / 'v1', ignore=shutil.ignore_patterns('*.log'))
-shutil.copy(apk, out / 'EmpireEarth.apk')
+staged_apk = out / 'EmpireEarth.apk'
+shutil.copy(apk, staged_apk)
+digest = hashlib.sha256(staged_apk.read_bytes()).hexdigest()
+(out / 'EmpireEarth.apk.sha256').write_text(f'{digest}  {staged_apk.name}\n', encoding='ascii')
 print(json.dumps({'out': str(out), 'files': sum(1 for p in out.rglob('*') if p.is_file()),
                   'MiB': sum(p.stat().st_size for p in out.rglob('*') if p.is_file()) >> 20}))
