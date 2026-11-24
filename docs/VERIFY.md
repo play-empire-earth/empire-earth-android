@@ -1,15 +1,14 @@
 # Verify your download
 
-Every release is signed with the same key, and the APK on https://ee-android.pages.dev is byte for byte the file
-attached to the matching [GitHub release](../../../releases).
-
-## Same file as the release
+Download both files from the Android site into the same directory, then check the APK against the published SHA-256.
 
 ```sh
-curl -sL https://ee-android.pages.dev/EmpireEarth.apk | sha256sum
+curl -fLO https://ee-android.pages.dev/EmpireEarth.apk
+curl -fLO https://ee-android.pages.dev/EmpireEarth.apk.sha256
+sha256sum --check EmpireEarth.apk.sha256
 ```
 
-The result must equal the SHA-256 in the release notes and in the release's `EmpireEarth.apk.sha256`.
+The result should read `EmpireEarth.apk: OK`. If you have access to the [GitHub release](../../../releases), its APK digest should also match.
 
 ## Signed by this project
 
