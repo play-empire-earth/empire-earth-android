@@ -3,13 +3,13 @@
 ## Done
 
 - 1.0: the original game on Android phones with direct touch (tap, hold, drag, two-finger pan and pinch).
-- 1.1: sound effects and voices.
+- 1.0.1: all 29 campaign missions unlocked out of the box.
+- 1.0.2: sound effects and voices verified on physical phones; Android 10 (API 29) immersive UI, nonblocking audio wakeup, startup diagnostics, pack/tar hardening, and lower match RSS (`MALLOC_ARENA_MAX=2`, plus `LP_NUM_THREADS=2` on <= 4.5 GiB phones).
 
 ## Next
 
-- Verify 1.1's sound on physical phones beyond the development device.
 - The game's music, once Wine's DirectMusic stops crashing under Box64.
-- Faster match loading on phones with less free memory.
+- Lower memory use, for headroom on 4 GB phones.
 
 ## Later: play with PC players
 

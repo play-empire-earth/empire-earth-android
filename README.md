@@ -17,7 +17,7 @@ and turns touch into the game's own mouse and keys.
 
 | | |
 |---|---|
-| Phones | Android 10 or newer, 64-bit ARM (verified on a Pixel 9a) |
+| Phones | Android 10 or newer, 64-bit ARM (v1.0.2 verified on Galaxy S9+ / Android 10 and Galaxy S10e / Android 12; v1.0 verified on Pixel 9a / Android 16) |
 | Download | a 3 MB app, then 570 MB of game and runtime on first start (about 2.5 GB on disk) |
 | Plays | single player: random maps, campaigns, scenarios, saved games |
 | Sound | sound effects and voices; the game's music option stays off ([why](docs/HOW-IT-WORKS.md#sound)) |
@@ -65,6 +65,13 @@ userland, Box64, Wine) and the game files; you confirm you own the game before d
 ```
 
 Needs JDK 17 and the Android SDK (platform 35). Releases, packs and the website: [docs/RELEASING.md](docs/RELEASING.md).
+
+## Related projects
+
+- [OpenEE64](https://github.com/Empire-Unearthed/OpenEE64) — open-source re-implementation with a native C++/Vulkan Android port, PC asset conversion and NeoEE multiplayer support.
+- [empire_earth_next](https://github.com/Protryon/empire_earth_next) — Rust + wgpu reconstruction focused on *The Art of Conquest*.
+
+This app is independent from those projects and bundles none of their code; it runs the unmodified retail executable through Box64 and Wine so players without a PC can download and play on a phone with direct touch controls.
 
 ## Licence
 

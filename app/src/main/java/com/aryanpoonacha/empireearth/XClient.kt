@@ -25,9 +25,11 @@ class XClient(private val socketPath: String) {
 
     fun connect() {
         val s = LocalSocket(LocalSocket.SOCKET_STREAM)
-        s.connect(LocalSocketAddress(socketPath, LocalSocketAddress.Namespace.FILESYSTEM))
-        socket = s; input = s.inputStream; output = s.outputStream
+        socket = s
         try {
+            s.connect(LocalSocketAddress(socketPath, LocalSocketAddress.Namespace.FILESYSTEM))
+            s.soTimeout = 2000
+            input = s.inputStream; output = s.outputStream
             output.write(le(12).put(0x6c).put(0).putShort(11).putShort(0).putShort(0).putShort(0).putShort(0).array())
             val head = read(8)
             if (head[0].toInt() != 1) throw IOException("X connection refused")
