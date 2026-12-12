@@ -1,31 +1,57 @@
 package com.aryanpoonacha.empireearth
 
+import android.app.Application
 import android.content.Context
+import android.os.SystemClock
 import android.system.Os
 import android.system.OsConstants
 import java.io.File
+import java.util.concurrent.TimeUnit
 
 /** Where everything lives inside the app's private storage. */
-class Dirs(context: Context) {
-    val campaigns: String = context.assets.open("campaigns.tsv").bufferedReader().use { it.readText() }
-    val files: File = context.filesDir
-    val nativeLibs = File(context.applicationInfo.nativeLibraryDir)
+class Dirs internal constructor(val files: File, cache: File, val nativeLibs: File) {
+    constructor(context: Context) : this(context.filesDir, context.cacheDir, File(context.applicationInfo.nativeLibraryDir))
     val rootfs = File(files, "rootfs")
     val ee = File(files, "ee")                    // mounted at /ee inside the rootfs
     val prefix = File(ee, "prefix")
+    val game = File(prefix, "drive_c/Empire Earth")
+    val launchDiag = File(files, "last-failure.txt")
     val frames = File(ee, "fb")
     val home = File(ee, "home")
     val logs = File(ee, "logs")
     val tmp = File(files, "x")                    // mounted at /tmp; short, because X socket paths are length-limited
-    val parts = File(context.cacheDir, "parts").apply { mkdirs() }
-    val prootTmp = File(context.cacheDir, "proot")
+    val parts = File(cache, "parts").apply { mkdirs() }
+    val prootTmp = File(cache, "proot")
     val xSocket = File(tmp, ".X11-unix/X${Session.DISPLAY}")
     val framebuffer = File(frames, "Xvfb_screen0")
     private val markers = File(files, "installed").apply { mkdirs() }
 
-    fun installed(id: String): String? = File(markers, id).takeIf { it.exists() }?.readText()
+    val destinations = mapOf("runtime" to rootfs, "prefix" to prefix, "game" to game)
+
+    fun verify(id: String, dir: File = destinations.getValue(id)) {
+        val paths = when (id) {
+            "runtime" -> listOf("usr/bin/Xvfb", "opt/ee/run-box64", "opt/ee/box64",
+                "opt/ee/lib/ld-linux-aarch64.so.1", "opt/wine/bin/wine")
+            "prefix" -> listOf("user.reg")
+            "game" -> listOf("Empire Earth.exe")
+            else -> error("Unknown pack: $id")
+        }
+        for (path in paths) {
+            val file = File(dir, path)
+            check(file.isFile && file.length() > 0 && file.canRead()) { "Missing or unreadable $path" }
+            if (id == "runtime") check(file.canExecute()) { "$path is not executable" }
+        }
+        if (id == "game") check(File(dir, "redist").isDirectory) { "Missing redist/" }
+    }
+
+    fun installed(id: String): String? = runCatching {
+        val marker = File(markers, id)
+        if (marker.length() != 64L) return null
+        verify(id)
+        marker.readText().takeIf { sha -> sha.all { it in 'a'..'f' || it in '0'..'9' } }
+    }.getOrNull()
     fun markInstalled(id: String, sha: String) = File(markers, id).writeText(sha)
-    val ready get() = listOf("runtime", "prefix", "game").all { installed(it) != null }
+    val ready get() = destinations.keys.all { installed(it) != null }
 }
 
 /**
@@ -35,11 +61,32 @@ class Dirs(context: Context) {
  * Four settings decide whether it works at all (docs/HOW-IT-WORKS.md): the virtual desktop, an audio output
  * device (ALSA into [GameAudio]'s FIFO), BOX64_DYNAREC_X87DOUBLE=1 and the game's music option off.
  */
-class Session(private val dirs: Dirs) {
+class Session(private val context: Application, private val dirs: Dirs) {
     companion object {
         const val DISPLAY = 94
         const val WIDTH = 1024
         const val HEIGHT = 768
+
+        internal val BASE_ENV = mapOf(
+            "PATH" to "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+            "HOME" to "/ee/home", "TMPDIR" to "/tmp", "LANG" to "C.UTF-8",
+            "DISPLAY" to ":$DISPLAY", "XDG_RUNTIME_DIR" to "/tmp", "XDG_CACHE_HOME" to "/ee/home/.cache",
+            "FONTCONFIG_PATH" to "/etc/fonts",
+            "GALLIUM_DRIVER" to "llvmpipe", "LIBGL_DRIVERS_PATH" to "/usr/lib/aarch64-linux-gnu/dri",
+            // Two glibc arenas cut native RSS (~30-54 MiB) across child processes.
+            "MALLOC_ARENA_MAX" to "2",
+            // OpenGL only: skips loading a second LLVM for Vulkan (about 400 MB).
+            "VK_DRIVER_FILES" to "/dev/null", "VK_ICD_FILENAMES" to "/dev/null",
+            "BOX64_LOG" to "0", "BOX64_LD_LIBRARY_PATH" to "/opt/ee/x86_64",
+            // x87 must be emulated with doubles: the float shortcut leaves the whole 3D world black.
+            "BOX64_DYNAREC_X87DOUBLE" to "1",
+            "BOX64_DYNAREC_FASTROUND" to "0", "BOX64_DYNAREC_FASTNAN" to "0", "BOX64_X87_NO80BITS" to "0",
+            "WINEPREFIX" to "/ee/prefix", "WINEDEBUG" to "-all,err+all",
+            "WINEDLLOVERRIDES" to "ddraw,wined3d=b;winemenubuilder.exe,mscoree,mshtml,iexplore.exe=d",
+        )
+
+        internal fun env(totalMem: Long): Map<String, String> =
+            if (totalMem <= 4608L shl 20) BASE_ENV + ("LP_NUM_THREADS" to "2") else BASE_ENV
     }
 
     val audio = GameAudio(File(dirs.tmp, "snd"))
@@ -47,7 +94,33 @@ class Session(private val dirs: Dirs) {
     private var game: Process? = null
     @Volatile var exitCode: Int? = null; private set
 
-    val running get() = game?.isAlive == true
+    @Volatile var quitting = false; private set
+    @Volatile var ready = false; private set
+    @Volatile var procDenied = false; private set
+    @Volatile private var ended = false
+    private val runtimeEnv by lazy { env(Launch.memory(context).totalMem) }
+
+    @Synchronized fun quit() {
+        quitting = true
+        dirs.launchDiag.delete()
+    }
+
+    @Synchronized fun end() {
+        ended = true
+    }
+
+    @Synchronized private fun phase(name: String) {
+        if (!quitting && !ended) Launch.save(dirs, Launch.report(context, "Interrupted: $name"))
+    }
+
+    @Synchronized fun inputStatus(attached: Boolean, denied: Boolean) {
+        if (ended || ready || quitting) return
+        if (attached) {
+            ready = true
+            dirs.launchDiag.delete()
+        } else if (denied && !procDenied) phase("Android denied /proc access to the game cursor")
+        procDenied = denied
+    }
 
     private fun proot(fakeRoot: Boolean, workdir: String, vararg command: String): ProcessBuilder {
         val args = mutableListOf(File(dirs.nativeLibs, "libproot.so").path, "--kill-on-exit")
@@ -58,46 +131,44 @@ class Session(private val dirs: Dirs) {
         val pb = ProcessBuilder(args)
         val env = pb.environment()
         env.clear()
-        env.putAll(mapOf(
-            "PROOT_LOADER" to File(dirs.nativeLibs, "libproot-loader.so").path,
-            "PROOT_TMP_DIR" to dirs.prootTmp.path,
-            "PATH" to "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
-            "HOME" to "/ee/home", "TMPDIR" to "/tmp", "LANG" to "C.UTF-8",
-            "DISPLAY" to ":$DISPLAY", "XDG_RUNTIME_DIR" to "/tmp", "XDG_CACHE_HOME" to "/ee/home/.cache",
-            "FONTCONFIG_PATH" to "/etc/fonts",
-            "GALLIUM_DRIVER" to "llvmpipe", "LIBGL_DRIVERS_PATH" to "/usr/lib/aarch64-linux-gnu/dri",
-            // OpenGL only: skips loading a second LLVM for Vulkan (about 400 MB).
-            "VK_DRIVER_FILES" to "/dev/null", "VK_ICD_FILENAMES" to "/dev/null",
-            "BOX64_LOG" to "0", "BOX64_LD_LIBRARY_PATH" to "/opt/ee/x86_64",
-            // x87 must be emulated with doubles: the float shortcut leaves the whole 3D world black.
-            "BOX64_DYNAREC_X87DOUBLE" to "1",
-            "BOX64_DYNAREC_FASTROUND" to "0", "BOX64_DYNAREC_FASTNAN" to "0", "BOX64_X87_NO80BITS" to "0",
-            "WINEPREFIX" to "/ee/prefix", "WINEDEBUG" to "-all,err+all",
-            "WINEDLLOVERRIDES" to "ddraw,wined3d=b;winemenubuilder.exe,mscoree,mshtml,iexplore.exe=d",
-        ))
+        env["PROOT_LOADER"] = File(dirs.nativeLibs, "libproot-loader.so").path
+        env["PROOT_TMP_DIR"] = dirs.prootTmp.path
+        env.putAll(runtimeEnv)
         return pb
     }
 
     /** Starts the display and the game; returns once both processes exist. */
-    fun start() {
-        stopAll()
+    private fun start() {
+        phase("preparing runtime and display")
+        for (name in listOf("libproot.so", "libproot-loader.so")) {
+            val file = File(dirs.nativeLibs, name)
+            check(file.isFile && file.length() > 0 && file.canExecute()) { "Missing or non-executable $name" }
+        }
+        dirs.destinations.keys.forEach { dirs.verify(it) }
+        killChildren()
+        check(!quitting)
         listOf(dirs.frames, dirs.home, dirs.logs, dirs.prootTmp, File(dirs.tmp, ".X11-unix")).forEach { it.mkdirs() }
         Os.chmod(File(dirs.tmp, ".X11-unix").path, "1777".toInt(8))
         dirs.xSocket.delete(); File(dirs.tmp, ".X$DISPLAY-lock").delete(); dirs.framebuffer.delete()
-        Campaigns.install(File(dirs.prefix, "drive_c/Empire Earth"), dirs.campaigns)
+        Campaigns.install(dirs.game, context.assets.open("campaigns.tsv").bufferedReader().use { it.readText() })
         musicOff()
         File(dirs.rootfs, "etc/asound.conf").writeText(GameAudio.ASOUND)
         audio.start()
         xvfb = proot(true, "/ee", "/usr/bin/Xvfb", ":$DISPLAY", "-screen", "0", "${WIDTH}x${HEIGHT}x24", "-nolisten", "tcp",
             "-nolock", "-fp", "built-ins", "-fbdir", "/ee/fb")
             .redirectErrorStream(true).redirectOutput(File(dirs.logs, "xvfb.log")).start()
-        val deadline = System.currentTimeMillis() + 60_000
-        while (!dirs.xSocket.exists()) {
+        val deadline = SystemClock.elapsedRealtime() + 60_000
+        val display = XClient(dirs.xSocket.path)
+        while (true) {
+            check(!quitting)
             check(xvfb!!.isAlive) { "the display did not start; see ${dirs.logs}/xvfb.log" }
-            check(System.currentTimeMillis() < deadline) { "the display did not start in time" }
+            check(SystemClock.elapsedRealtime() < deadline) { "the display did not respond in time" }
+            if (dirs.xSocket.exists() && runCatching { display.connect() }.also { display.close() }.isSuccess) break
             Thread.sleep(100)
         }
+        check(!quitting && xvfb!!.isAlive) { "the display exited during startup" }
         exitCode = null
+        phase("launching game")
         // Without a virtual desktop the game finds no usable display mode and crashes before the menu.
         game = proot(false, "/ee/prefix/drive_c/Empire Earth", "/opt/ee/run-box64", "/opt/wine/bin/wine", "explorer", "/desktop=EE,${WIDTH}x$HEIGHT",
             "C:\\Empire Earth\\Empire Earth.exe")
@@ -105,11 +176,16 @@ class Session(private val dirs: Dirs) {
     }
 
     /** Blocks until the game exits, then takes the display down with it. */
-    fun waitForExit(): Int {
-        val code = game?.waitFor() ?: -1
-        exitCode = code
-        stopAll()
-        return code
+    fun run(): Int {
+        try {
+            start()
+            val process = checkNotNull(game)
+            while (!process.waitFor(250, TimeUnit.MILLISECONDS)) {
+                if (quitting) return -1
+                check(xvfb?.isAlive == true) { "the display exited unexpectedly" }
+            }
+            return process.exitValue().also { exitCode = it }
+        } finally { stopAll() }
     }
 
     /**
@@ -119,13 +195,26 @@ class Session(private val dirs: Dirs) {
      */
     private fun musicOff() {
         val reg = File(dirs.prefix, "user.reg")
+        check(reg.isFile && reg.canRead() && reg.length() > 0) { "Missing or empty user.reg" }
         val text = reg.readText(Charsets.ISO_8859_1)
         val fixed = text.replace("\"Music Enabled\"=dword:00000001", "\"Music Enabled\"=dword:00000000")
-        if (fixed != text) reg.writeText(fixed, Charsets.ISO_8859_1)
+        if (fixed != text) {
+            val tmp = File(dirs.prefix, "user.reg.new")
+            tmp.writeText(fixed, Charsets.ISO_8859_1)
+            check(tmp.renameTo(reg)) { "Cannot update user.reg" }
+        }
     }
 
     /** Ends the game and everything it started: every process of this app except the app itself. */
-    fun stopAll() {
+    private fun stopAll() {
+        try { killChildren() } finally {
+            game?.destroyForcibly(); xvfb?.destroyForcibly()
+            xvfb = null; game = null
+            audio.stop()
+        }
+    }
+
+    private fun killChildren() {
         val me = Os.getpid()
         val uid = Os.getuid()
         repeat(2) { round ->
@@ -137,7 +226,5 @@ class Session(private val dirs: Dirs) {
             }
             if (round == 0) Thread.sleep(800)
         }
-        xvfb = null; game = null
-        audio.stop()
     }
 }

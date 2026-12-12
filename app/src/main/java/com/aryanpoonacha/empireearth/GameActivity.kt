@@ -1,12 +1,15 @@
 package com.aryanpoonacha.empireearth
 
 import android.annotation.SuppressLint
+import android.annotation.TargetApi
 import android.app.Activity
 import android.content.Context
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.media.AudioManager
+import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.text.InputType
 import android.view.Gravity
 import android.view.KeyEvent
@@ -19,6 +22,7 @@ import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
+import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -29,15 +33,23 @@ class GameActivity : Activity() {
     private lateinit var input: GameInput
     private lateinit var view: GameView
     private lateinit var loading: TextView
+    private lateinit var readiness: Runnable
     private val onExit = { runOnUiThread { finish() } }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (!GameService.running) { finish(); return }
+        try { showGame() } catch (e: Throwable) {
+            GameService.activityFailed(e)
+            finish()
+        }
+    }
+
+    private fun showGame() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         volumeControlStream = AudioManager.STREAM_MUSIC           // the volume keys set the game's sound
         MainActivity.showOverLockForTests(this)
         dirs = Dirs(this)
-        if (!GameService.running) GameService.start(this)
         input = GameInput(dirs.xSocket.path)
         view = KeyboardGameView(this)
 
@@ -59,21 +71,62 @@ class GameActivity : Activity() {
             key("−", "Zoom out") { input.post(Action.Zoom(-1)) },
             key("H", "Capitol (H)") { input.tap(KEY_H) },
         )))
-        setContentView(root)
-        GameService.onExit(onExit)
-        view.post(object : Runnable {
-            override fun run() {
-                if (input.ready) loading.animate().alpha(0f).withEndAction { loading.visibility = View.GONE }
-                else view.postDelayed(this, 500)
+        val details = Button(this).apply {
+            text = "Quit / Details"
+            visibility = View.GONE
+            setOnClickListener {
+                val reason = if (input.procDenied) "Android denied /proc access to the game cursor" else "Still waiting for game input"
+                android.app.AlertDialog.Builder(this@GameActivity).setTitle("Starting Empire Earth")
+                    .setMessage(Launch.report(this@GameActivity, reason) + Launch.logs(dirs))
+                    .setPositiveButton("Quit") { _, _ -> GameService.stop(this@GameActivity) }
+                    .setNegativeButton("Keep waiting", null).show()
             }
-        })
+        }
+        root.addView(details, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dp(16) })
+        setContentView(root)
+        immersive()
+        GameService.onExit(onExit)
+        val deadline = SystemClock.elapsedRealtime() + 180_000
+        readiness = object : Runnable {
+            override fun run() {
+                if (input.ready) {
+                    details.visibility = View.GONE
+                    loading.animate().alpha(0f).withEndAction { loading.visibility = View.GONE }
+                    return
+                }
+                if (SystemClock.elapsedRealtime() >= deadline || input.procDenied)
+                    details.visibility = View.VISIBLE
+                view.postDelayed(this, 500)
+            }
+        }
+        view.post(readiness)
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) window.insetsController?.apply {
-            hide(WindowInsets.Type.systemBars())
-            systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        if (!hasFocus) return
+        immersive()
+    }
+
+    private fun immersive() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) Api30.immersive(window)
+        else legacyImmersive()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun legacyImmersive() {
+        window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
+            View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+            View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+    }
+
+    @TargetApi(Build.VERSION_CODES.R)
+    private object Api30 {
+        fun immersive(window: android.view.Window) {
+            window.insetsController?.apply {
+                hide(WindowInsets.Type.systemBars())
+                systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            }
         }
     }
 
@@ -82,13 +135,15 @@ class GameActivity : Activity() {
 
     override fun onDestroy() {
         GameService.removeOnExit(onExit)
-        input.close()
+        if (::readiness.isInitialized) view.removeCallbacks(readiness)
+        if (::input.isInitialized) input.close()
         super.onDestroy()
     }
 
     @Deprecated("Back opens the game's own menu")
     override fun onBackPressed() { input.tap(KEY_ESCAPE) }
 
+    @Suppress("DEPRECATION")      // showSoftInput fails until the IME has bound the view; toggling is the only fallback
     private fun toggleKeyboard() {
         val imm = getSystemService(InputMethodManager::class.java)
         view.requestFocus()

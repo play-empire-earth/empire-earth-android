@@ -13,8 +13,8 @@ android {
         // 28 on purpose: the game runs from the app's data directory under proot, and Android only lets apps
         // that target 28 or lower execute files there (the same reason Termux targets 28).
         targetSdk = 28
-        versionCode = 4
-        versionName = "1.0"
+        versionCode = 5
+        versionName = "1.0.2"
         ndk { abiFilters += "arm64-v8a" }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "PACKS_URL", "\"https://ee-android.pages.dev/v1/\"")
@@ -46,7 +46,11 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
-    lint { disable += "ExpiredTargetSdkVersion" }
+    lint {
+        abortOnError = true
+        disable += "ExpiredTargetSdkVersion"
+        fatal += setOf("NewApi", "InlinedApi")
+    }
     testOptions { unitTests.isReturnDefaultValues = true }
 }
 

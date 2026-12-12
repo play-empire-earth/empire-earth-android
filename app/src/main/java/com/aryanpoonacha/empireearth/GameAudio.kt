@@ -1,11 +1,14 @@
 package com.aryanpoonacha.empireearth
 
+import android.annotation.TargetApi
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
+import android.os.Build
 import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
+import android.system.StructPollfd
 import android.util.Log
 import java.io.File
 import java.io.FileDescriptor
@@ -47,7 +50,7 @@ ctl.!default { type null }
     }
 
     @Volatile private var running = false
-    @Volatile private var fd: FileDescriptor? = null
+    private var wakeWriteFd: FileDescriptor? = null
     @Volatile private var track: AudioTrack? = null
     private var thread: Thread? = null
 
@@ -61,48 +64,108 @@ ctl.!default { type null }
         fifo.delete()
         Os.mkfifo(fifo.path, "600".toInt(8))
         // Read-write: the game's open never waits for a reader, and the read never sees end-of-file between streams.
-        val fd = Os.open(fifo.path, OsConstants.O_RDWR, 0)
-        runCatching { Os.fcntlInt(fd, F_SETPIPE_SZ, PIPE_BYTES) }
-        this.fd = fd
-        running = true
-        thread = Thread({ play(fd) }, "ee-audio").apply { start() }
+        // Nonblocking: the worker waits in poll, which the wake pipe interrupts.
+        val fifoFd = Os.open(fifo.path, OsConstants.O_RDWR or OsConstants.O_NONBLOCK, 0)
+        var wake: Array<FileDescriptor>? = null
+        var audioTrack: AudioTrack? = null
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) Api30.shrinkPipe(fifoFd, PIPE_BYTES)
+            wake = Os.pipe()
+            val wakeReadFd = wake[0]
+            wakeWriteFd = wake[1]
+            val format = AudioFormat.Builder().setSampleRate(RATE).setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO).build()
+            val min = AudioTrack.getMinBufferSize(RATE, AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_16BIT)
+            val t = AudioTrack.Builder()
+                .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_GAME)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
+                .setAudioFormat(format)
+                .setBufferSizeInBytes(maxOf(min, RATE * FRAME / 10))
+                .setTransferMode(AudioTrack.MODE_STREAM)
+                .build()
+            audioTrack = t
+            track = t
+            t.setVolume(if (muted) 0f else 1f)        // after publishing, so a concurrent mute is never lost
+            t.play()
+            running = true
+            thread = Thread({
+                try {
+                    if (running) play(fifoFd, wakeReadFd, t)
+                } catch (e: Throwable) {
+                    if (running) Log.w("EE", "game sound stopped", e)
+                } finally {
+                    running = false
+                    track = null
+                    runCatching { t.release() }
+                    runCatching { Os.close(fifoFd) }
+                    runCatching { Os.close(wakeReadFd) }
+                }
+            }, "ee-audio").apply { start() }
+        } catch (e: Throwable) {
+            running = false; track = null; wakeWriteFd = null
+            runCatching { audioTrack?.release() }
+            wake?.forEach { runCatching { Os.close(it) } }
+            runCatching { Os.close(fifoFd) }
+            throw e
+        }
     }
 
-    private fun play(fd: FileDescriptor) {
-        val format = AudioFormat.Builder().setSampleRate(RATE).setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-            .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO).build()
-        val min = AudioTrack.getMinBufferSize(RATE, AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_16BIT)
-        val t = AudioTrack.Builder()
-            .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_GAME)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
-            .setAudioFormat(format)
-            .setBufferSizeInBytes(maxOf(min, RATE * FRAME / 10))
-            .setTransferMode(AudioTrack.MODE_STREAM)
-            .build()
-        track = t
-        t.setVolume(if (muted) 0f else 1f)        // after publishing, so a concurrent mute is never lost
-        try {
-            t.play()
-            pump({ b, off, len -> if (running) Os.read(fd, b, off, len) else 0 }, { b, off, len -> t.write(b, off, len) })
-        } catch (e: ErrnoException) {
-            if (running) Log.w("EE", "game sound stopped", e)
-        } finally {
-            track = null
-            t.release()
+    private fun poll(fds: Array<StructPollfd>, timeout: Int): Boolean {
+        while (running) {
+            try {
+                Os.poll(fds, timeout)
+                return running && fds[0].revents.toInt() == 0
+            } catch (e: ErrnoException) {
+                if (e.errno != OsConstants.EINTR && e.errno != OsConstants.EAGAIN) throw e
+            }
         }
+        return false
+    }
+
+    private fun play(fifoFd: FileDescriptor, wakeReadFd: FileDescriptor, t: AudioTrack) {
+        fun reader(file: FileDescriptor) = StructPollfd().apply { fd = file; events = OsConstants.POLLIN.toShort() }
+        val wakeOnly = arrayOf(reader(wakeReadFd))
+        val fds = arrayOf(wakeOnly[0], reader(fifoFd))
+        fun read(buf: ByteArray, off: Int, len: Int): Int {
+            while (poll(fds, -1)) {
+                val events = fds[1].revents.toInt()
+                if (events and (OsConstants.POLLERR or OsConstants.POLLNVAL or OsConstants.POLLHUP) != 0) break
+                if (events and OsConstants.POLLIN == 0) continue
+                try { return Os.read(fifoFd, buf, off, len) }
+                catch (e: ErrnoException) { if (e.errno != OsConstants.EAGAIN && e.errno != OsConstants.EINTR) throw e }
+            }
+            return 0
+        }
+        pump(::read, { buf, off, len ->
+            var at = off
+            while (running && at < off + len) {
+                val n = t.write(buf, at, off + len - at, AudioTrack.WRITE_NON_BLOCKING)
+                check(n >= 0) { "AudioTrack write failed: $n" }
+                if (n == 0 && !poll(wakeOnly, 10)) { running = false; break }
+                at += n
+            }
+        })
     }
 
     /** Stops playing; the game's next write to the FIFO then fails, which ALSA reports and the game ignores. */
     @Synchronized fun stop() {
-        if (!running) return
+        val worker = thread ?: return
         running = false
-        fd?.let {
-            // Wakes a blocked read (the loop then sees running == false) without ever blocking here on a full pipe.
-            runCatching { Os.fcntlInt(it, OsConstants.F_SETFL, OsConstants.O_RDWR or OsConstants.O_NONBLOCK) }
-            runCatching { Os.write(it, ByteArray(FRAME), 0, FRAME) }
-            thread?.join(2000)
+        wakeWriteFd?.let {
+            // Wakes the worker's poll; one byte into a fresh pipe never blocks.
+            runCatching { Os.write(it, byteArrayOf(1), 0, 1) }
             runCatching { Os.close(it) }
         }
-        thread = null; fd = null
+        var interrupted = false
+        while (worker.isAlive) try { worker.join() } catch (_: InterruptedException) { interrupted = true }
+        thread = null; wakeWriteFd = null
+        if (interrupted) Thread.currentThread().interrupt()
+    }
+
+    @TargetApi(Build.VERSION_CODES.R)
+    private object Api30 {
+        fun shrinkPipe(fd: FileDescriptor, bytes: Int) {
+            runCatching { Os.fcntlInt(fd, F_SETPIPE_SZ, bytes) }
+        }
     }
 }

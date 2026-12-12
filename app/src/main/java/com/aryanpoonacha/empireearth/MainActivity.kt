@@ -2,10 +2,14 @@ package com.aryanpoonacha.empireearth
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
@@ -15,6 +19,7 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
+import java.lang.ref.WeakReference
 
 /** First run: confirm ownership, download and install the packs. Afterwards: Play. */
 class MainActivity : Activity() {
@@ -23,13 +28,12 @@ class MainActivity : Activity() {
     private lateinit var progress: ProgressBar
     private lateinit var own: CheckBox
     private lateinit var action: Button
-    @Volatile private var installing: Packs? = null
+    private val onExit = { refresh(); showFailure() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         dirs = Dirs(this)
-        intent.getStringExtra("packs")?.let { prefs().edit().putString("packs", it).apply() }   // testing a pack server
-        if (BuildConfig.DEBUG && intent.hasExtra("overLock")) prefs().edit().putBoolean("overLock", intent.getBooleanExtra("overLock", false)).apply()
+        debugOptions(intent)
         showOverLockForTests(this)
 
         val gold = getColor(R.color.ee_gold); val parchment = getColor(R.color.ee_parchment)
@@ -75,17 +79,55 @@ class MainActivity : Activity() {
         refresh()
     }
 
-    override fun onResume() { super.onResume(); refresh() }
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        debugOptions(intent)
+    }
+
+    private fun debugOptions(intent: Intent) {
+        if (!BuildConfig.DEBUG) return
+        val edit = prefs().edit()
+        intent.getStringExtra("packs")?.let { edit.putString("packs", it) }   // testing a pack server
+        if (intent.hasExtra("overLock")) edit.putBoolean("overLock", intent.getBooleanExtra("overLock", false))
+        edit.apply()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        active = WeakReference(this)
+        GameService.onExit(onExit)
+        refresh(); showFailure()
+    }
+
+    override fun onPause() {
+        if (active.get() === this) active.clear()
+        GameService.removeOnExit(onExit)
+        super.onPause()
+    }
+
+    private fun showFailure() {
+        val details = GameService.consumeFailure(dirs) ?: return
+        AlertDialog.Builder(this).setTitle("Empire Earth stopped").setMessage(details)
+            .setPositiveButton("Retry") { _, _ -> if (dirs.ready || own.isChecked) onAction() else own.requestFocus() }
+            .setNeutralButton("Copy") { _, _ ->
+                getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Launch details", details))
+            }.setNegativeButton("Close", null).show()
+    }
 
     private fun refresh() {
-        val ready = dirs.ready
+        val downloading = installing != null
+        if (downloading) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        progress.visibility = if (downloading) View.VISIBLE else View.GONE
+        val ready = GameService.running || !downloading && dirs.ready
         own.visibility = if (ready) View.GONE else View.VISIBLE
+        status.text = installStatus
         when {
             installing != null -> { action.text = "Cancel"; action.isEnabled = true; action.alpha = 1f }
             ready -> {
                 action.text = if (GameService.running) "Return to the game" else "Play"
                 action.isEnabled = true; action.alpha = 1f
-                status.text = GameService.lastError?.let { "The last start failed: $it" } ?: ""
             }
             else -> {
                 action.text = "Download (570 MB)"
@@ -97,30 +139,14 @@ class MainActivity : Activity() {
 
     private fun onAction() {
         installing?.let { it.cancelled = true; return }
-        if (dirs.ready) { startActivity(Intent(this, GameActivity::class.java)); return }
-        val packs = Packs(dirs, prefs().getString("packs", null) ?: BuildConfig.PACKS_URL)
-        installing = packs
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        progress.visibility = View.VISIBLE; status.text = "Connecting…"; refresh()
-        Thread {
-            val result = runCatching {
-                packs.install(packs.manifest()) { step, done, total ->
-                    runOnUiThread {
-                        progress.progress = (done * 1000 / maxOf(total, 1)).toInt()
-                        status.text = "$step…  ${done * 100 / maxOf(total, 1)}%"
-                    }
-                }
-            }
-            runOnUiThread {
-                installing = null
-                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                progress.visibility = View.GONE
-                status.text = result.exceptionOrNull()?.let {
-                    if (packs.cancelled) "Paused. Downloaded parts are kept." else "Could not finish: ${it.message}. Try again to resume."
-                } ?: "Installed. Tap Play."
-                refresh()
-            }
-        }.start()
+        if (dirs.ready || GameService.running) {
+            if (!GameService.start(this, dirs)) { showFailure(); return }
+            try { startActivity(Intent(this, GameActivity::class.java)) } catch (e: Throwable) { GameService.activityFailed(e) }
+            return
+        }
+        val override = if (BuildConfig.DEBUG) prefs().getString("packs", null) else null
+        install(Packs(dirs, override ?: BuildConfig.PACKS_URL))
+        refresh()
     }
 
     private fun showAbout() {
@@ -135,6 +161,35 @@ class MainActivity : Activity() {
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
     companion object {
+        private var active = WeakReference<MainActivity>(null)
+        private var installing: Packs? = null
+        private var installStatus = ""
+
+        private fun install(packs: Packs) {
+            installing = packs; installStatus = "Connecting…"
+            val main = Handler(Looper.getMainLooper())
+            Thread({
+                val result = runCatching {
+                    packs.install(packs.manifest()) { step, done, total ->
+                        main.post {
+                            installStatus = "$step…  ${done * 100 / maxOf(total, 1)}%"
+                            active.get()?.let {
+                                it.progress.progress = (done * 1000 / maxOf(total, 1)).toInt()
+                                it.status.text = installStatus
+                            }
+                        }
+                    }
+                }
+                main.post {
+                    installing = null
+                    installStatus = result.exceptionOrNull()?.let {
+                        if (packs.cancelled) "Paused. Downloaded parts are kept." else "Could not finish: ${it.message}. Try again to resume."
+                    } ?: "Installed. Tap Play."
+                    active.get()?.refresh()
+                }
+            }, "ee-install").start()
+        }
+
         fun prefs(a: Activity) = a.getSharedPreferences("ee", MODE_PRIVATE)!!
 
         /** Debug builds only: lets automated tests drive a locked phone. Release builds never show over the lock. */

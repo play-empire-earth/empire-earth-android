@@ -1,0 +1,57 @@
+package com.aryanpoonacha.empireearth
+
+import android.app.ActivityManager
+import android.content.Context
+import android.os.Build
+import android.util.Log
+import java.io.File
+import java.io.RandomAccessFile
+
+internal object Launch {
+    fun failure(ready: Boolean, quit: Boolean, code: Int?, error: Throwable?, denied: Boolean): String? = when {
+        quit -> null
+        error != null -> "${error.javaClass.name}: ${error.message.orEmpty().take(1024)}"
+        !ready && denied -> "Android denied /proc access to the game cursor"
+        !ready -> "Game exited before input was ready"
+        code != 0 -> "Game exited unexpectedly"
+        else -> null
+    }
+
+    fun memory(context: Context) = ActivityManager.MemoryInfo().also {
+        context.getSystemService(ActivityManager::class.java).getMemoryInfo(it)
+    }
+
+    fun report(context: Context, phase: String, code: Int? = null): String {
+        val ram = memory(context)
+        return "$phase\nEmpire Earth ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})\n" +
+            "${Build.MANUFACTURER} ${Build.MODEL}, ${Build.SUPPORTED_ABIS.joinToString()}, API ${Build.VERSION.SDK_INT}\n" +
+            "RAM ${ram.totalMem shr 20} MiB total, ${ram.availMem shr 20} MiB available\n" +
+            "Storage ${context.filesDir.usableSpace shr 20} MiB free; exit code: ${code ?: "unknown"}"
+    }
+
+    fun logs(dirs: Dirs) = listOf("xvfb.log", "game.log").joinToString("") { name ->
+        val tail = runCatching {
+            RandomAccessFile(File(dirs.logs, name), "r").use { file ->
+                val size = file.length()
+                val bytes = ByteArray(minOf(size, 4096).toInt())
+                file.seek(size - bytes.size); file.readFully(bytes)
+                String(bytes, Charsets.UTF_8).trimEnd().lines().takeLast(20).joinToString("\n")
+            }
+        }.getOrDefault("unavailable")
+        "\n\n$name:\n$tail"
+    }
+
+    fun save(dirs: Dirs, text: String) {
+        runCatching {
+            val temp = File(dirs.files, ".launch.tmp")
+            temp.writeText(text)
+            check(temp.renameTo(dirs.launchDiag)) { "Cannot save launch details" }
+        }.onFailure { Log.w("EE", "Cannot save launch details", it) }
+    }
+
+    fun consume(dirs: Dirs): String? {
+        val text = runCatching { dirs.launchDiag.readText() }.getOrNull() ?: return null
+        dirs.launchDiag.delete()
+        return if (text.startsWith("Interrupted:")) text + logs(dirs) else text
+    }
+}

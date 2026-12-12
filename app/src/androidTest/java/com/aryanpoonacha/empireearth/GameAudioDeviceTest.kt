@@ -17,6 +17,27 @@ class GameAudioDeviceTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
     private val fifo = File(Dirs(context).tmp.apply { mkdirs() }, "snd")
 
+    private fun stop(audio: GameAudio) {
+        val t0 = System.nanoTime()
+        audio.stop()
+        assertTrue("stop took too long", (System.nanoTime() - t0) / 1_000_000 < 1_500)
+    }
+
+    @Test fun stopsWithNoWriter() {
+        val audio = GameAudio(fifo)
+        audio.start()
+        try { Thread.sleep(300) } finally { stop(audio) }
+    }
+
+    @Test fun stopsImmediatelyAndRestartsWithoutLeakingDescriptors() {
+        val audio = GameAudio(fifo)
+        val fds = File("/proc/self/fd")
+        audio.start(); stop(audio)
+        val before = fds.list()!!.size
+        repeat(20) { audio.start(); stop(audio); stop(audio) }
+        assertTrue("descriptors leaked", fds.list()!!.size <= before + 4)
+    }
+
     @Test fun playsTheFifoInRealTime() {
         val audio = GameAudio(fifo)
         audio.start()
@@ -33,9 +54,7 @@ class GameAudioDeviceTest {
             // The writer is held back to the playing speed, less what the pipe and the AudioTrack buffer hold.
             assertTrue("3 s of sound took $ms ms to write", ms in 2_300..4_000)
         } finally {
-            val t0 = System.nanoTime()
-            audio.stop()
-            assertTrue("stop took too long", (System.nanoTime() - t0) / 1_000_000 < 1_500)
+            stop(audio)
         }
     }
 

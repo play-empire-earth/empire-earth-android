@@ -1,7 +1,7 @@
 # How it works
 
 The app runs the original `Empire Earth.exe` on a phone with direct touch controls.
-Verified on a physical Pixel 9a (Tensor G4, 8 GB, Android 16). Download page: https://ee-android.pages.dev.
+Verified on Galaxy S9+ (Snapdragon 845, Android 10) and Galaxy S10e (Snapdragon 855, Android 12), and v1.0 on Pixel 9a (Tensor G4, 8 GB, Android 16). Download page: https://ee-android.pages.dev.
 
     APK (Kotlin, 3 MB) ─ proot (from the APK's native libraries)
                          └ Ubuntu arm64 rootfs ─ Xvfb + Mesa llvmpipe ─ Box64 ─ Wine 11 (new WoW64) ─ Empire Earth.exe
@@ -48,7 +48,7 @@ Each fails without a useful error. `Session.kt` and the packs apply all of them.
 | The game's `Music Enabled` option 0 (reset before every start) | Wine `dmime` page fault 7–9 minutes into a match under Box64 |
 | `redist/` (Miles sound providers) kept in the game folder | page fault in `Miles Sound System Mixer.dll` about 2 minutes in |
 
-`FASTROUND`, `FASTNAN` and `X87_NO80BITS` stay off as the fidelity baseline requires.
+`FASTROUND`, `FASTNAN` and `X87_NO80BITS` stay off as the fidelity baseline requires. `Session.kt` pins `MALLOC_ARENA_MAX=2` everywhere and adds `LP_NUM_THREADS=2` on devices with at most 4.5 GiB RAM (measured on Galaxy S9+ Android 10: lowers in-match total RSS by ~30 MiB with `MALLOC_ARENA_MAX=2` alone and ~54 MiB to 1.21 GiB with both), and `Launch.kt` saves startup failures and log tails for a one-shot report if initialization is interrupted.
 
 ## Sound
 
@@ -59,9 +59,10 @@ Wine plays through ALSA. `Session` writes the rootfs's `/etc/asound.conf` before
 
 `plug` converts whatever Wine plays to 48 kHz 16-bit stereo, `file` writes it into a FIFO and `null` stands in for a
 sound card. `GameAudio` creates the FIFO, opens it read-write (the game's open never waits for a reader and the read
-never sees end-of-file between streams), shrinks the pipe to 16 KiB and plays it through an `AudioTrack`. The null
-device has no clock, so the AudioTrack sets the pace: a full pipe makes Wine wait. Sound mutes while the game is off
-screen and the volume keys set it.
+never sees end-of-file between streams), shrinks the pipe to 16 KiB on Android 11+ (Android 10 keeps the default
+64 KiB) and plays it through an `AudioTrack`. The null device has no clock, so the AudioTrack sets the pace: a full
+pipe makes Wine wait. The reader waits in `Os.poll` beside a wake pipe and writes with `WRITE_NON_BLOCKING`, so
+stopping never waits on the game or the AudioTrack. Sound mutes while the game is off screen and the volume keys set it.
 
 The game's music stays off: under Box64, Wine's DirectMusic (`dmime`) page-faults 7–9 minutes into a match.
 Sound effects, voices and the intro movies play.
@@ -105,3 +106,8 @@ missing selection records in every local user profile, so existing installations
 Existing civilization records and points remain intact, with an original `.ssa.before-unlock` backup made before
 the first update. Newly selectable missions receive a neutral civilization and zero earned points; unlocking
 selection does not grant campaign rewards. Saved games and original game assets are untouched.
+
+## Related community ports
+
+- [Empire-Unearthed/OpenEE64](https://github.com/Empire-Unearthed/OpenEE64) (open-source re-implementation with a native C++/Vulkan Android port supporting Classic, AoC and NeoEE multiplayer from converted retail files)
+- [Protryon/empire_earth_next](https://github.com/Protryon/empire_earth_next) (Rust + wgpu AoC reconstruction)

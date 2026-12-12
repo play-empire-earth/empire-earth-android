@@ -28,6 +28,7 @@ class GameInput(socketPath: String) {
     @Volatile var gameHeight = Session.HEIGHT; private set
     /** True once the game's cursor is found: the game is up and touch lands exactly. */
     @Volatile var ready = false; private set
+    val procDenied get() = cursor.procDenied
 
     private var lastX = 0f; private var lastY = 0f
     private var pointedAt = 0L
@@ -53,6 +54,7 @@ class GameInput(socketPath: String) {
             val now = SystemClock.uptimeMillis()
             if (!cursor.attached && now >= nextAttach) { nextAttach = now + 2000; cursor.attach() }
             ready = cursor.attached && cursor.get() != null
+            GameService.session?.inputStatus(ready, procDenied)
         }
         handler.postDelayed(::poll, 1000)
     }

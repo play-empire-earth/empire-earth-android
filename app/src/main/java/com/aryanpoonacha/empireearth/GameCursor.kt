@@ -1,5 +1,8 @@
 package com.aryanpoonacha.empireearth
 
+import android.system.ErrnoException
+import android.system.Os
+import android.system.OsConstants
 import java.io.File
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
@@ -13,24 +16,35 @@ import java.nio.ByteOrder
  */
 class GameCursor {
     private var mem: RandomAccessFile? = null
-    private var pid = 0
+    @Volatile var procDenied = false; private set
 
     val attached get() = mem != null
 
     /** Finds the game process; false while it is not running yet. */
     fun attach(): Boolean {
         detach()
-        val candidates = File("/proc").listFiles { f -> f.name.all(Char::isDigit) } ?: return false
+        val candidates = File("/proc").listFiles { f -> f.name.all(Char::isDigit) } ?: run { procDenied = true; return false }
+        var denied = false
         for (p in candidates) {
-            val maps = runCatching { File(p, "maps").readText() }.getOrNull() ?: continue
+            if (runCatching { Os.stat(p.path).st_uid }.getOrNull() != Os.getuid()) continue
+            val maps = runCatching { File(p, "maps").readText() }.onFailure {
+                if (permissionDenied(it) && runCatching { File(p, "cmdline").readText().contains("Empire Earth.exe") }.getOrDefault(false)) denied = true
+            }.getOrNull() ?: continue
             if (!maps.contains("/Empire Earth.exe")) continue
-            val file = runCatching { RandomAccessFile(File(p, "mem"), "rw") }.getOrNull() ?: continue
-            val obj = runCatching { file.seek(POINTER); readInt(file).toLong() and 0xffffffffL }.getOrDefault(0)
-            if (obj in 0x10000L..0x7fff0000L) { mem = file; pid = p.name.toInt(); return true }
+            val file = runCatching { RandomAccessFile(File(p, "mem"), "rw") }
+                .onFailure { if (permissionDenied(it)) denied = true }.getOrNull() ?: continue
+            val obj = runCatching { file.seek(POINTER); readInt(file).toLong() and 0xffffffffL }
+                .onFailure { if (permissionDenied(it)) denied = true }.getOrDefault(0)
+            if (obj in 0x10000L..0x7fff0000L) { mem = file; procDenied = false; return true }
             file.close()
         }
+        procDenied = denied
         return false
     }
+
+    // libcore chains the ErrnoException behind every IOException from open and read.
+    private fun permissionDenied(error: Throwable) = generateSequence(error) { it.cause }
+        .any { it is ErrnoException && (it.errno == OsConstants.EACCES || it.errno == OsConstants.EPERM) }
 
     fun detach() { runCatching { mem?.close() }; mem = null }
 
