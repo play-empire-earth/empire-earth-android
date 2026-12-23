@@ -112,7 +112,10 @@ def main():
         for notice in ('NOTICE-GPL-3', 'NOTICE-LGPL-2.1'): add(tar, stack / 'glibc' / notice, f'rootfs/opt/ee/{notice}')
         add_bytes(tar, 'rootfs/opt/ee/run-box64', launcher(), 0o755)
         # Headers and static import libraries are only for building against Wine.
-        for p, n in entries(wine, 'rootfs/opt/wine', skip=lambda rel: rel == 'include' or rel.endswith('.a')): add(tar, p, n)
+        ours = Path(__file__).resolve().parent.parent / 'app/src/main/assets/rootfs/opt/wine'      # see tools/wine
+        for p, n in entries(wine, 'rootfs/opt/wine', skip=lambda rel: rel == 'include' or rel.endswith('.a') or (ours / rel).is_file()): add(tar, p, n)
+        for p in sorted(ours.rglob('*')):
+            if p.is_file(): add_bytes(tar, f'rootfs/opt/wine/{p.relative_to(ours).as_posix()}', p.read_bytes(), 0o755)
 
     def prefix(tar):
         for p, n in entries(stack / 'glibc/wine-prefix-console', 'prefix', skip=lambda rel: rel == 'drive_c/Empire Earth'):

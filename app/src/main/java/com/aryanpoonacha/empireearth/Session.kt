@@ -86,8 +86,12 @@ class Session(private val context: Application, private val dirs: Dirs) {
             "WINEDLLOVERRIDES" to "ddraw,wined3d=b;winemenubuilder.exe,mscoree,mshtml,iexplore.exe=d",
         )
 
-        internal fun env(totalMem: Long): Map<String, String> =
-            if (totalMem <= 4608L shl 20) BASE_ENV + ("LP_NUM_THREADS" to "2") else BASE_ENV
+        // Drawing is the slowest part of a frame, so llvmpipe gets every core; its own count misses parked ones.
+        internal fun env(cores: Int) = BASE_ENV + ("LP_NUM_THREADS" to "$cores")
+
+        /** Our builds of three Wine files (tools/wine), kept in the APK so that a fix needs no new runtime pack. */
+        private val WINE_FILES = listOf("bin/wineserver", "lib/wine/i386-windows/ddraw.dll", "lib/wine/i386-windows/wined3d.dll")
+            .map { "opt/wine/$it" }
     }
 
     val audio = GameAudio(File(dirs.tmp, "snd"))
@@ -101,7 +105,7 @@ class Session(private val context: Application, private val dirs: Dirs) {
     @Volatile private var ended = false
     private val gpuLog = File(dirs.logs, "gpu.log")
     private val graphics = Graphics(dirs.gpuState, BuildConfig.VERSION_CODE.toString())
-    private val runtimeEnv by lazy { env(Launch.memory(context).totalMem) }
+    private val runtimeEnv by lazy { env(Runtime.getRuntime().availableProcessors()) }
 
     @Synchronized fun quit() {
         quitting = true
@@ -161,6 +165,7 @@ class Session(private val context: Application, private val dirs: Dirs) {
         Campaigns.install(dirs.game, context.assets.open("campaigns.tsv").bufferedReader().use { it.readText() })
         musicOff()
         File(dirs.rootfs, "etc/asound.conf").writeText(GameAudio.ASOUND)
+        WINE_FILES.forEach(::installWineFile)
         audio.start()
         xvfb = proot(true, "/ee", "/usr/bin/Xvfb", ":$DISPLAY", "-screen", "0", "${WIDTH}x${HEIGHT}x24", "-nolisten", "tcp",
             "-nolock", "-fp", "built-ins", "-fbdir", "/ee/fb")
@@ -213,6 +218,16 @@ class Session(private val context: Application, private val dirs: Dirs) {
         } finally { stopAll() }
     }
 
+    private fun installWineFile(path: String) {
+        val ours = context.assets.open("rootfs/$path").use { it.readBytes() }
+        val target = File(dirs.rootfs, path)
+        if (target.isFile && target.readBytes().contentEquals(ours)) return
+        val temp = File(target.path + ".new")
+        temp.writeBytes(ours)
+        Os.chmod(temp.path, "755".toInt(8))
+        check(temp.renameTo(target)) { "Cannot install $path" }
+    }
+
     /**
      * Under Box64, Wine's DirectMusic releases the game's music performance twice a few minutes into a match
      * (page fault in dmime performance_Release), so the game's own "Music Enabled" option stays off. The game
@@ -232,11 +247,24 @@ class Session(private val context: Application, private val dirs: Dirs) {
 
     /** Ends the game and everything it started: every process of this app except the app itself. */
     private fun stopAll() {
-        try { killChildren() } finally {
+        try { saveTranslations(); killChildren() } finally {
             game?.destroyForcibly(); xvfb?.destroyForcibly()
             xvfb = null; game = null
             audio.stop()
         }
+    }
+
+    /**
+     * Box64 writes the code it translated to its cache when a program exits by itself or gets SIGQUIT, never on
+     * SIGTERM. Without this the next start translates the game and Wine's Direct3D all over again.
+     */
+    private fun saveTranslations() {
+        val game = File("/proc").listFiles { f -> f.name.all(Char::isDigit) }?.firstOrNull { p ->
+            runCatching { File(p, "cmdline").readText().contains("\u0000Empire Earth.exe\u0000") }.getOrDefault(false)
+        } ?: return
+        runCatching { Os.kill(game.name.toInt(), OsConstants.SIGQUIT) }
+        val deadline = SystemClock.elapsedRealtime() + 5_000
+        while (game.exists() && SystemClock.elapsedRealtime() < deadline) Thread.sleep(50)
     }
 
     private fun killChildren() {

@@ -69,19 +69,14 @@ class LaunchTest {
         assertTrue(start().second)
     }
 
-    @Test fun runtimeEnvKeepsX87FidelityAndLowRamTuning() {
-        val low = 4608L shl 20
-        val lowEnv = Session.env(low)
-        val highEnv = Session.env(low + 1)
-        for (env in listOf(lowEnv, highEnv)) {
-            assertEquals("1", env["BOX64_DYNAREC_X87DOUBLE"])
-            assertEquals("0", env["BOX64_DYNAREC_FASTROUND"])
-            assertEquals("0", env["BOX64_DYNAREC_FASTNAN"])
-            assertEquals("0", env["BOX64_X87_NO80BITS"])
-            assertEquals("/dev/null", env["VK_ICD_FILENAMES"])
-            assertEquals("2", env["MALLOC_ARENA_MAX"])
-        }
-        assertEquals("2", lowEnv["LP_NUM_THREADS"])
-        assertNull(highEnv["LP_NUM_THREADS"])
+    @Test fun runtimeEnvKeepsX87FidelityAndUsesEveryCore() {
+        val env = Session.env(8)
+        assertEquals("1", env["BOX64_DYNAREC_X87DOUBLE"])
+        assertEquals("0", env["BOX64_DYNAREC_FASTROUND"])
+        assertEquals("0", env["BOX64_DYNAREC_FASTNAN"])
+        assertEquals("0", env["BOX64_X87_NO80BITS"])
+        assertEquals("/dev/null", env["VK_ICD_FILENAMES"])
+        assertEquals("2", env["MALLOC_ARENA_MAX"])
+        assertEquals("8", env["LP_NUM_THREADS"])
     }
 }

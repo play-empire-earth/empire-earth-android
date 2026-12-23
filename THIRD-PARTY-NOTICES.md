@@ -9,6 +9,7 @@ The app's own code is GPL-3.0-or-later (`LICENSE`). These components keep their 
 | proot (`libproot.so`, `libproot-loader.so`) | Termux 5.1.107-102 | GPL-2.0 | https://github.com/termux/proot |
 | talloc (`libtalloc.so`) | 2.5.0 | LGPL-3.0 | https://www.samba.org/ftp/talloc/ |
 | libandroid-shmem (`libandroid-shmem.so`) | 0.7 | BSD-3-Clause | https://github.com/termux/libandroid-shmem |
+| Wine (`wineserver`, `ddraw.dll`, `wined3d.dll`) | 11.0 with `tools/wine/ee.patch` | LGPL-2.1-or-later | https://gitlab.winehq.org/wine/wine; build: `tools/wine/build.sh` |
 | zstd-jni | 1.5.6-9 | BSD-2-Clause | https://github.com/luben/zstd-jni |
 | Mesa: zink, Turnip, EGL (`libgallium-*.so`, `libvulkan_freedreno.so`, `libEGL_mesa.so`) | 26.3.3 with [one patch](tools/gpu/zink-fence-overflow.patch) | MIT and [others](https://docs.mesa3d.org/license.html) | https://archive.mesa3d.org/mesa-26.3.3.tar.xz |
 
