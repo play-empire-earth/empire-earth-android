@@ -60,6 +60,7 @@ Direct3D thread, then llvmpipe's threads. What keeps the chain short:
 | `LP_NUM_THREADS` = every core | two threads (v1.0.2 on 4 GB phones) saved about 25 MiB and cost a third of the frame rate |
 | Our `wineserver`: native arm64, all cores | Android parks idle big cores. Wine's server read the cores that were awake when it started and pinned every thread to them for the whole session |
 | Our `ddraw.dll` and `wined3d.dll` | the game's thread waited for the Direct3D thread about 40 000 times a second: after every blit, twice for every vertex buffer it read from system memory, and once per frame for its cursor image. Now it waits only when the data is really in use |
+| Four Windows services off, `explorer.exe` by its full path | the game needs neither the services nor the `start.exe` that Wine puts in between: 4 s faster to the menu and about 250 MiB less summed RSS on a Galaxy S9+ |
 | Quit sends the game SIGQUIT first | Box64 then writes its translated code to `/ee/home/.cache/box64`, so the next start does not translate it again |
 
 The three files are Wine 11.0 with `tools/wine/ee.patch`, built by `tools/wine/build.sh`. The APK carries them in
@@ -81,10 +82,13 @@ The game draws with Direct3D 7, which Wine's wined3d turns into OpenGL. Two Mesa
 
 `Graphics.kt` picks one at every start. Before the game, `libgpu-probe.so` opens a window as Wine does, draws eight
 textured, blended and depth-tested frames, and compares pixels in the back buffer and on the X screen (about a second).
-Anything but the right picture within 15 seconds (Mali, PowerVR, an older Adreno, no access to the device, a driver bug) means the CPU.
-If a start on the GPU crashes (Wine's log tells; its exit code is 0 either way) or never reaches the menu, the next start uses the CPU; the one after tries the GPU again,
-and a second failure keeps the CPU until the app is updated. Quitting while the game loads counts for neither side. No test sees a picture
-that is wrong or freezes later, so the first screen has a switch between the two. The probe's verdict is in `gpu.log` and in the failure report.
+Anything but the right picture within 15 seconds (an older Adreno, a driver bug) means the CPU for this start. Phones without
+an Adreno GPU (Mali, PowerVR) skip the test and always use the CPU.
+
+If a start on the GPU fails the test, crashes (Wine's log tells; its exit code is 0 either way) or never reaches the menu, the
+next start uses the CPU; the one after tries the GPU again, and a second failure keeps the CPU until the app is updated.
+Quitting while the game loads counts for neither side. No test sees a picture that is wrong or freezes later, so the first
+screen has a switch between the two. The probe's verdict is in `gpu.log` and in the failure report.
 
 Settings the GPU path depends on:
 

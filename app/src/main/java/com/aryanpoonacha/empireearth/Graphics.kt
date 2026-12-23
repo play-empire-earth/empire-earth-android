@@ -7,8 +7,9 @@ import java.io.File
  * CPU (Mesa llvmpipe), which works everywhere. The GPU is used only after tools/gpu/probe.c has drawn a test picture
  * in this runtime and read the right pixels back from the screen.
  *
- * A start on the GPU that ends in a crash, or never reaches the game, makes the next start use the CPU. The GPU then
- * gets one more chance, because the game can also crash by itself; a second failure keeps the CPU until the next update.
+ * A start on the GPU that fails the test, ends in a crash or never reaches the game makes the next start use the CPU. The
+ * GPU then gets one more chance, because the game can also crash by itself; a second failure keeps the CPU until the next
+ * update. So a phone without a working GPU stops paying for the test after two starts.
  * The player can switch either way on the first screen, for what no test sees: a wrong or frozen picture.
  */
 internal class Graphics(private val state: File, private val version: String) {
@@ -59,9 +60,8 @@ internal class Graphics(private val state: File, private val version: String) {
         if (now == Trust.SKIP_ONCE) trust = Trust.LAST_CHANCE
         if (now == Trust.SKIP_ONCE || now == Trust.NONE) return false
         before = now
-        failed()                             // stands if the app or the phone dies before the game is up
+        failed()                             // stands if the test fails, or the app or the phone dies before the game is up
         if (works()) return true
-        trust = now
         before = null
         return false
     }

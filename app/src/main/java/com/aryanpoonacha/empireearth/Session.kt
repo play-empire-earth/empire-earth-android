@@ -169,6 +169,7 @@ class Session(private val context: Application, private val dirs: Dirs) {
         dirs.xSocket.delete(); File(dirs.tmp, ".X$DISPLAY-lock").delete(); dirs.framebuffer.delete()
         Campaigns.install(dirs.game, context.assets.open("campaigns.tsv").bufferedReader().use { it.readText() })
         musicOff()
+        servicesOff()
         File(dirs.rootfs, "etc/asound.conf").writeText(GameAudio.ASOUND)
         WINE_FILES.forEach(::installWineFile)
         audio.start()
@@ -187,27 +188,28 @@ class Session(private val context: Application, private val dirs: Dirs) {
         check(!quitting && xvfb!!.isAlive) { "the display exited during startup" }
         exitCode = null
         phase("testing the GPU")
-        gpuLog.writeText("Not tried: switched off, or the GPU failed before")
-        val gpu = graphics.begin(::gpuWorks)
+        gpuLog.writeText("Not tried: no Adreno GPU, switched off, or it failed before")
+        val gpu = Graphics.available(dirs) && graphics.begin(::gpuWorks)
         check(!quitting)
         phase("launching game")
-        // Without a virtual desktop the game finds no usable display mode and crashes before the menu.
-        game = proot(false, "/ee/prefix/drive_c/Empire Earth", "/opt/ee/run-box64", "/opt/wine/bin/wine", "explorer", "/desktop=EE,${WIDTH}x$HEIGHT",
+        // Without a virtual desktop the game finds no usable display mode and crashes before the menu. The full path
+        // keeps Wine from starting explorer through start.exe, which would stay in memory as long as the game.
+        game = proot(false, "/ee/prefix/drive_c/Empire Earth", "/opt/ee/run-box64", "/opt/wine/bin/wine", "C:\\windows\\explorer.exe", "/desktop=EE,${WIDTH}x$HEIGHT",
             "C:\\Empire Earth\\Empire Earth.exe", gpu = gpu)
             .redirectErrorStream(true).redirectOutput(File(dirs.logs, "game.log")).start()
     }
 
     /** Draws a test picture on the GPU in the game's own environment; its one-line verdict goes to gpu.log. */
     private fun gpuWorks(): Boolean {
-        if (!Graphics.available(dirs)) {
-            gpuLog.writeText("No Adreno GPU device or no driver")
-            return false
-        }
         for ((name, text) in Graphics.MANIFESTS) File(dirs.ee, name).writeText(text)
         val probe = proot(false, "/ee", Graphics.PROBE_PATH, gpu = true).redirectErrorStream(true).redirectOutput(gpuLog).start()
         // It ends itself after 15 s. If even that fails it is stuck in the driver: give up this start, which ends every
         // process, rather than run the game beside it. The next start then uses the CPU.
-        check(probe.waitFor(30, TimeUnit.SECONDS)) { "The GPU test did not finish. The next start draws on the CPU." }
+        val deadline = SystemClock.elapsedRealtime() + 30_000
+        while (!probe.waitFor(100, TimeUnit.MILLISECONDS)) {
+            check(!quitting)
+            check(SystemClock.elapsedRealtime() < deadline) { "The GPU test did not finish. The next start draws on the CPU." }
+        }
         return probe.exitValue() == 0
     }
 
@@ -229,6 +231,8 @@ class Session(private val context: Application, private val dirs: Dirs) {
         val ours = context.assets.open("rootfs/$path").use { it.readBytes() }
         val target = File(dirs.rootfs, path)
         if (target.isFile && target.readBytes().contentEquals(ours)) return
+        // Box64 would run its old translation of a new file that happens to have the same length.
+        File(dirs.home, ".cache/box64").deleteRecursively()
         val temp = File(target.path + ".new")
         temp.writeBytes(ours)
         Os.chmod(temp.path, "755".toInt(8))
@@ -240,21 +244,28 @@ class Session(private val context: Application, private val dirs: Dirs) {
      * (page fault in dmime performance_Release), so the game's own "Music Enabled" option stays off. The game
      * writes its options back on exit, so this runs before every start, while Wine is not running.
      */
-    private fun musicOff() {
-        val reg = File(dirs.prefix, "user.reg")
-        check(reg.isFile && reg.canRead() && reg.length() > 0) { "Missing or empty user.reg" }
+    private fun musicOff() = editRegistry("user.reg") {
+        it.replace("\"Music Enabled\"=dword:00000001", "\"Music Enabled\"=dword:00000000")
+    }
+
+    /** Wine starts these with every program; the game needs none of them. Each is a process or two of its own. */
+    private fun servicesOff() = editRegistry("system.reg", ::disableServices)
+
+    private fun editRegistry(name: String, edit: (String) -> String) {
+        val reg = File(dirs.prefix, name)
+        check(reg.isFile && reg.canRead() && reg.length() > 0) { "Missing or empty $name" }
         val text = reg.readText(Charsets.ISO_8859_1)
-        val fixed = text.replace("\"Music Enabled\"=dword:00000001", "\"Music Enabled\"=dword:00000000")
+        val fixed = edit(text)
         if (fixed != text) {
-            val tmp = File(dirs.prefix, "user.reg.new")
+            val tmp = File(dirs.prefix, "$name.new")
             tmp.writeText(fixed, Charsets.ISO_8859_1)
-            check(tmp.renameTo(reg)) { "Cannot update user.reg" }
+            check(tmp.renameTo(reg)) { "Cannot update $name" }
         }
     }
 
     /** Ends the game and everything it started: every process of this app except the app itself. */
     private fun stopAll() {
-        try { saveTranslations(); killChildren() } finally {
+        try { if (quitting) saveTranslations(); killChildren() } finally {
             game?.destroyForcibly(); xvfb?.destroyForcibly()
             xvfb = null; game = null
             audio.stop()
@@ -266,13 +277,16 @@ class Session(private val context: Application, private val dirs: Dirs) {
      * SIGTERM. Without this the next start translates the game and Wine's Direct3D all over again.
      */
     private fun saveTranslations() {
-        val game = File("/proc").listFiles { f -> f.name.all(Char::isDigit) }?.firstOrNull { p ->
-            runCatching { File(p, "cmdline").readText().contains("\u0000Empire Earth.exe\u0000") }.getOrDefault(false)
-        } ?: return
+        val game = File("/proc").listFiles { f -> f.name.all(Char::isDigit) }?.firstOrNull(::runsGame) ?: return
         runCatching { Os.kill(game.name.toInt(), OsConstants.SIGQUIT) }
         val deadline = SystemClock.elapsedRealtime() + 5_000
-        while (game.exists() && SystemClock.elapsedRealtime() < deadline) Thread.sleep(50)
+        while (runsGame(game) && SystemClock.elapsedRealtime() < deadline) Thread.sleep(50)
     }
+
+    /** Only the game itself maps its program file; Wine's helpers just name it. A process that has ended maps nothing. */
+    private fun runsGame(process: File) = runCatching {
+        Os.stat(process.path).st_uid == Os.getuid() && File(process, "maps").readText().contains("/Empire Earth.exe")
+    }.getOrDefault(false)
 
     private fun killChildren() {
         val me = Os.getpid()
@@ -288,3 +302,8 @@ class Session(private val context: Application, private val dirs: Dirs) {
         }
     }
 }
+
+private val UNUSED_SERVICE = Regex("""(\\\\Services\\\\(?:Eventlog|PlugPlay|NDIS|nsiproxy)\][^\[]*?"Start"=dword:)0000000[0-3]""")
+
+/** Sets the start type of the services in system.reg that a game does not need to 4, "disabled". */
+internal fun disableServices(registry: String) = UNUSED_SERVICE.replace(registry, "$1" + "00000004")
