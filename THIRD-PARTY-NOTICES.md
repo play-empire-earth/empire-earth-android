@@ -13,7 +13,8 @@ The app's own code is GPL-3.0-or-later (`LICENSE`). These components keep their 
 | zstd-jni | 1.5.6-9 | BSD-2-Clause | https://github.com/luben/zstd-jni |
 | Mesa: zink, Turnip, EGL (`libgallium-*.so`, `libvulkan_freedreno.so`, `libEGL_mesa.so`) | 26.3.3 with [one patch](tools/gpu/zink-fence-overflow.patch) | MIT and [others](https://docs.mesa3d.org/license.html) | https://archive.mesa3d.org/mesa-26.3.3.tar.xz |
 
-The Mesa libraries are built by [tools/gpu/build.sh](tools/gpu/build.sh). The other native libraries are the Termux builds of those versions, renamed and given `RUNPATH $ORIGIN`
+The APK holds the notices of Mesa and Wine as `assets/licences/mesa.txt` and `wine.txt`. The Mesa libraries are built by
+[tools/gpu/build.sh](tools/gpu/build.sh), which also collects their notices. The other native libraries are the Termux builds of those versions, renamed and given `RUNPATH $ORIGIN`
 ([termux-packages](https://github.com/termux/termux-packages) has the build recipes).
 
 ## In the downloaded runtime pack

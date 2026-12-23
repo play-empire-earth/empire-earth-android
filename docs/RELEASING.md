@@ -12,9 +12,9 @@
 3. Build and sign (the keystore and its password live outside Git):
 
    ```sh
-   EE_KEYSTORE=/path/ee-release.jks EE_KEYSTORE_PASSWORD=… ./gradlew :app:testDebugUnitTest :app:assembleRelease
-   cp app/build/outputs/apk/release/app-release.apk EmpireEarth.apk
-   sha256sum EmpireEarth.apk > EmpireEarth.apk.sha256
+   EE_KEYSTORE=/path/ee-release.jks EE_KEYSTORE_PASSWORD=… ./gradlew :app:testDebugUnitTest :app:assembleRelease &&
+     cp app/build/outputs/apk/release/app-release.apk EmpireEarth.apk &&
+     sha256sum EmpireEarth.apk > EmpireEarth.apk.sha256
    ```
 
 4. Tag and publish the release with both files:

@@ -14,6 +14,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 
 #define SIZE 256
 #define FRAMES 8
@@ -31,6 +32,7 @@ static void quad(float x0, float y0, float x1, float y1, float z) {
 }
 
 int main(void) {
+    alarm(15);                                      /* a hung driver ends this process, whoever started it */
     Display *x = XOpenDisplay(NULL);
     if (!x) return fail("no X display", 0, 0);
     Window w = XCreateSimpleWindow(x, DefaultRootWindow(x), 0, 0, SIZE, SIZE, 0, 0, 0);

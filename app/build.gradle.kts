@@ -42,7 +42,8 @@ android {
     }
 
     // The GPU driver that tools/gpu/build.sh writes (not in Git). Without it the app draws on the CPU.
-    sourceSets["main"].jniLibs.srcDir("gpu")
+    sourceSets["main"].jniLibs.srcDir("gpu/jni")
+    sourceSets["main"].assets.srcDir("gpu/assets")
 
     buildFeatures { buildConfig = true }
     packaging { jniLibs { useLegacyPackaging = true } }   // proot and its loader must exist as real files
@@ -59,8 +60,12 @@ android {
     testOptions { unitTests.isReturnDefaultValues = true }
 }
 
-tasks.matching { it.name == "assembleRelease" }.configureEach {
-    doFirst { check(file("gpu/arm64-v8a/libgpu-probe.so").exists()) { "Run tools/gpu/build.sh first (docs/RELEASING.md)" } }
+tasks.matching { it.name == "mergeReleaseJniLibFolders" }.configureEach {
+    doFirst {
+        val libraries = listOf("libEGL_mesa", "libgallium-26.3.3", "libvulkan_freedreno", "libgpu-probe").map { "jni/arm64-v8a/$it.so" }
+        for (path in libraries + "assets/licences/mesa.txt")
+            check(file("gpu/$path").length() > 0) { "app/gpu/$path is missing: run tools/gpu/build.sh first (docs/RELEASING.md)" }
+    }
 }
 
 dependencies {
