@@ -24,6 +24,7 @@ class Dirs internal constructor(val files: File, cache: File, val nativeLibs: Fi
     val prootTmp = File(cache, "proot")
     val xSocket = File(tmp, ".X11-unix/X${Session.DISPLAY}")
     val framebuffer = File(frames, "Xvfb_screen0")
+    val gpuState = File(files, "gpu-state")
     private val markers = File(files, "installed").apply { mkdirs() }
 
     val destinations = mapOf("runtime" to rootfs, "prefix" to prefix, "game" to game)
@@ -98,6 +99,7 @@ class Session(private val context: Application, private val dirs: Dirs) {
     @Volatile var ready = false; private set
     @Volatile var procDenied = false; private set
     @Volatile private var ended = false
+    private val graphics = Graphics(dirs.gpuState, BuildConfig.VERSION_CODE.toString())
     private val runtimeEnv by lazy { env(Launch.memory(context).totalMem) }
 
     @Synchronized fun quit() {
@@ -105,8 +107,9 @@ class Session(private val context: Application, private val dirs: Dirs) {
         dirs.launchDiag.delete()
     }
 
-    @Synchronized fun end() {
+    @Synchronized fun end(failed: Boolean) {
         ended = true
+        graphics.end(failed || !ready)
     }
 
     @Synchronized private fun phase(name: String) {
@@ -117,12 +120,13 @@ class Session(private val context: Application, private val dirs: Dirs) {
         if (ended || ready || quitting) return
         if (attached) {
             ready = true
+            graphics.ready()
             dirs.launchDiag.delete()
         } else if (denied && !procDenied) phase("Android denied /proc access to the game cursor")
         procDenied = denied
     }
 
-    private fun proot(fakeRoot: Boolean, workdir: String, vararg command: String): ProcessBuilder {
+    private fun proot(fakeRoot: Boolean, workdir: String, vararg command: String, gpu: Boolean = false): ProcessBuilder {
         val args = mutableListOf(File(dirs.nativeLibs, "libproot.so").path, "--kill-on-exit")
         if (fakeRoot) args += "-0"
         args += listOf("-r", dirs.rootfs.path, "-b", "/dev", "-b", "/proc", "-b", "/sys",
@@ -134,6 +138,7 @@ class Session(private val context: Application, private val dirs: Dirs) {
         env["PROOT_LOADER"] = File(dirs.nativeLibs, "libproot-loader.so").path
         env["PROOT_TMP_DIR"] = dirs.prootTmp.path
         env.putAll(runtimeEnv)
+        if (gpu) env.putAll(Graphics.GPU_ENV)
         return pb
     }
 
@@ -168,11 +173,25 @@ class Session(private val context: Application, private val dirs: Dirs) {
         }
         check(!quitting && xvfb!!.isAlive) { "the display exited during startup" }
         exitCode = null
+        phase("testing the GPU")
+        val gpu = graphics.begin(::gpuWorks)
+        check(!quitting)
         phase("launching game")
         // Without a virtual desktop the game finds no usable display mode and crashes before the menu.
         game = proot(false, "/ee/prefix/drive_c/Empire Earth", "/opt/ee/run-box64", "/opt/wine/bin/wine", "explorer", "/desktop=EE,${WIDTH}x$HEIGHT",
-            "C:\\Empire Earth\\Empire Earth.exe")
+            "C:\\Empire Earth\\Empire Earth.exe", gpu = gpu)
             .redirectErrorStream(true).redirectOutput(File(dirs.logs, "game.log")).start()
+    }
+
+    /** Draws a test picture on the GPU in the game's own environment; its one-line verdict goes to gpu.log. */
+    private fun gpuWorks(): Boolean {
+        val log = File(dirs.logs, "gpu.log")
+        log.delete()
+        if (!File(Graphics.DEVICE).exists() || !File(dirs.rootfs, Graphics.PROBE).canExecute()) return false
+        val probe = proot(false, "/ee", Graphics.PROBE, gpu = true).redirectErrorStream(true).redirectOutput(log).start()
+        val done = probe.waitFor(15, TimeUnit.SECONDS)
+        if (!done) probe.destroyForcibly()
+        return done && probe.exitValue() == 0
     }
 
     /** Blocks until the game exits, then takes the display down with it. */

@@ -94,10 +94,10 @@ class GameService : Service() {
 
     private fun finishSession(error: Throwable?) {
         val current = session
-        current?.end()              // prevent the input thread from overwriting or deleting the final report
         session = null
         val reason = Launch.failure(current?.ready == true, current?.quitting == true && activityFailure == null,
             current?.exitCode, activityFailure ?: error, current?.procDenied == true)
+        current?.end(failed = reason != null)      // the input thread must not overwrite or delete the final report
         if (reason == null) dirs.launchDiag.delete() else {
             Log.e("EE", reason, error)
             failed(this, dirs, reason, current?.exitCode)

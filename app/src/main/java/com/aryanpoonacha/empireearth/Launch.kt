@@ -29,7 +29,7 @@ internal object Launch {
             "Storage ${context.filesDir.usableSpace shr 20} MiB free; exit code: ${code ?: "unknown"}"
     }
 
-    fun logs(dirs: Dirs) = listOf("xvfb.log", "game.log").joinToString("") { name ->
+    fun logs(dirs: Dirs) = listOf("xvfb.log", "gpu.log", "game.log").joinToString("") { name ->
         val tail = runCatching {
             RandomAccessFile(File(dirs.logs, name), "r").use { file ->
                 val size = file.length()

@@ -34,6 +34,26 @@ class LaunchTest {
         assertEquals("failure", Launch.consume(restored))
     }
 
+    @Test fun gpuNeedsItsSelfTestAndTwoFailuresInARowTurnItOff() {
+        val file = File(temp.root, "gpu-state")
+        fun start(works: Boolean = true, version: String = "6") = Graphics(file, version).let { it to it.begin { works } }
+
+        assertFalse(start(works = false).second)            // no working GPU: the CPU, with nothing held against it
+        assertFalse(file.exists())
+        start().let { (g, gpu) -> assertTrue(gpu); g.ready(); g.end(failed = false) }
+        assertFalse(file.exists())
+
+        start().let { (g, gpu) -> assertTrue(gpu); g.ready(); g.end(failed = true) }       // crashed in play
+        assertFalse(start().second)                         // so the next start uses the CPU
+        assertTrue(start().second)                          // one more chance, and the app dies before the menu
+        repeat(3) { assertFalse(start().second) }
+        assertTrue(start(version = "7").second)             // an update tries again
+
+        file.delete()
+        start().let { (g, _) -> g.ready() }                 // Android ended the app in the middle of a match
+        assertTrue(start().second)
+    }
+
     @Test fun runtimeEnvKeepsX87FidelityAndLowRamTuning() {
         val low = 4608L shl 20
         val lowEnv = Session.env(low)
