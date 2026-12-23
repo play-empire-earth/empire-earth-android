@@ -192,7 +192,7 @@ class GameActivity : Activity() {
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
     /** The game view doubles as a text field for the soft keyboard: typed text becomes X key presses. */
-    private inner class KeyboardGameView(context: Context) : GameView(context, dirs.framebuffer, input) {
+    private inner class KeyboardGameView(context: Context) : GameView(context, dirs.framebuffer, input, dirs.xSocket.path) {
         override fun onCheckIsTextEditor() = true
         override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection {
             outAttrs.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS

@@ -9,14 +9,16 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 /**
- * A minimal X11 client over the display's Unix socket: XTEST input (buttons, keys, pointer motion) and the window
- * queries that find the game's window inside the Wine desktop. Not thread-safe; [GameInput] owns it.
+ * A minimal X11 client over the display's Unix socket: XTEST input (buttons, keys, pointer motion), the window
+ * queries that find the game's window inside the Wine desktop, and DAMAGE screen changes. Not thread-safe:
+ * [GameInput] owns one for input, [ScreenChanges] another.
  */
 class XClient(private val socketPath: String) {
     private var socket: LocalSocket? = null
     private lateinit var input: InputStream
     private lateinit var output: OutputStream
     private var root = 0
+    private var resourceBase = 0
     var screenWidth = 0; private set
     var screenHeight = 0; private set
     private var xtest = 0
@@ -34,21 +36,51 @@ class XClient(private val socketPath: String) {
             val head = read(8)
             if (head[0].toInt() != 1) throw IOException("X connection refused")
             val setup = ByteBuffer.wrap(read(u16(head, 6) * 4)).order(ByteOrder.LITTLE_ENDIAN)
+            resourceBase = setup.getInt(4)
             val vendorLength = setup.getShort(16).toInt() and 0xffff
             val formats = setup.get(21).toInt() and 0xff
             val at = 32 + (vendorLength + 3) / 4 * 4 + 8 * formats
             root = setup.getInt(at)
             screenWidth = setup.getShort(at + 20).toInt() and 0xffff
             screenHeight = setup.getShort(at + 22).toInt() and 0xffff
-            val name = "XTEST".toByteArray()
-            output.write(le(8 + 8).put(98).put(0).putShort(4).putShort(name.size.toShort()).putShort(0).put(name).put(ByteArray(3)).array())
-            val reply = read(32)
-            if (reply[8].toInt() == 0) throw IOException("the display has no XTEST")
-            xtest = reply[9].toInt() and 0xff
+            xtest = extension("XTEST").first
         } catch (e: IOException) { close(); throw e }
     }
 
-    fun close() { runCatching { socket?.close() }; socket = null }
+    fun close() {
+        socket?.let { runCatching { it.shutdownInput() }; runCatching { it.close() } }      // shutdown wakes a blocked read
+        socket = null
+    }
+
+    /** Major opcode and first event of an X extension. */
+    private fun extension(name: String): Pair<Int, Int> {
+        val padded = (name.length + 3) / 4 * 4
+        output.write(le(8 + padded).put(98).put(0).putShort((2 + padded / 4).toShort()).putShort(name.length.toShort()).putShort(0)
+            .put(name.toByteArray()).array())
+        val reply = read(32)
+        if (reply[8].toInt() == 0) throw IOException("the display has no $name")
+        return (reply[9].toInt() and 0xff) to (reply[10].toInt() and 0xff)
+    }
+
+    /** Blocks forever, calling [changed] after each burst of drawing on the screen; ends by [close] or an IOException. */
+    fun watchScreen(changed: () -> Unit) {
+        val (damage, event) = extension("DAMAGE")
+        output.write(le(12).put(damage.toByte()).put(0).putShort(3).putInt(1).putInt(1).array())            // QueryVersion
+        read(32)
+        output.write(le(16).put(damage.toByte()).put(1).putShort(4).putInt(resourceBase).putInt(root)
+            .put(3).put(ByteArray(3)).array())                                                              // Create, NonEmpty
+        socket?.soTimeout = 0
+        // Re-arms the notification, then asks for a reply: the server first finishes the frame it is receiving.
+        val next = le(20).put(damage.toByte()).put(3).putShort(4).putInt(resourceBase).putInt(0).putInt(0)      // Subtract
+            .put(43).put(0).putShort(1).array()                                                             // GetInputFocus
+        var asked = false; var more = false
+        while (true) {
+            when (read(32)[0].toInt() and 0x7f) {
+                event -> if (asked) more = true else { output.write(next); asked = true }
+                1 -> { changed(); asked = more; if (more) output.write(next); more = false }
+            }
+        }
+    }
 
     // XTEST FakeInput types: 2 key press, 3 key release, 4 button press, 5 button release, 6 motion.
     fun button(button: Int, down: Boolean) = fake(if (down) 4 else 5, button)
