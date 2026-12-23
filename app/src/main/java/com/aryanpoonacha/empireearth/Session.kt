@@ -87,6 +87,10 @@ class Session(private val context: Application, private val dirs: Dirs) {
 
         internal fun env(totalMem: Long): Map<String, String> =
             if (totalMem <= 4608L shl 20) BASE_ENV + ("LP_NUM_THREADS" to "2") else BASE_ENV
+
+        /** Our builds of three Wine files (tools/wine), kept in the APK so that a fix needs no new runtime pack. */
+        private val WINE_FILES = listOf("bin/wineserver", "lib/wine/i386-windows/ddraw.dll", "lib/wine/i386-windows/wined3d.dll")
+            .map { "opt/wine/$it" }
     }
 
     val audio = GameAudio(File(dirs.tmp, "snd"))
@@ -153,6 +157,7 @@ class Session(private val context: Application, private val dirs: Dirs) {
         Campaigns.install(dirs.game, context.assets.open("campaigns.tsv").bufferedReader().use { it.readText() })
         musicOff()
         File(dirs.rootfs, "etc/asound.conf").writeText(GameAudio.ASOUND)
+        WINE_FILES.forEach(::installWineFile)
         audio.start()
         xvfb = proot(true, "/ee", "/usr/bin/Xvfb", ":$DISPLAY", "-screen", "0", "${WIDTH}x${HEIGHT}x24", "-nolisten", "tcp",
             "-nolock", "-fp", "built-ins", "-fbdir", "/ee/fb")
@@ -186,6 +191,16 @@ class Session(private val context: Application, private val dirs: Dirs) {
             }
             return process.exitValue().also { exitCode = it }
         } finally { stopAll() }
+    }
+
+    private fun installWineFile(path: String) {
+        val ours = context.assets.open("rootfs/$path").use { it.readBytes() }
+        val target = File(dirs.rootfs, path)
+        if (target.isFile && target.readBytes().contentEquals(ours)) return
+        val temp = File(target.path + ".new")
+        temp.writeBytes(ours)
+        Os.chmod(temp.path, "755".toInt(8))
+        check(temp.renameTo(target)) { "Cannot install $path" }
     }
 
     /**

@@ -1,0 +1,219 @@
+--- a/server/registry.c
++++ b/server/registry.c
+@@ -1858,9 +1858,9 @@
+ #elif defined(__aarch64__)
+     if (prefix_type == PREFIX_64BIT)
+     {
+-        supported_machines[count++] = IMAGE_FILE_MACHINE_ARM64;
++        /* EE: native server for the amd64 Wine that runs under Box64 */
++        supported_machines[count++] = IMAGE_FILE_MACHINE_AMD64;
+         supported_machines[count++] = IMAGE_FILE_MACHINE_I386;
+-        supported_machines[count++] = IMAGE_FILE_MACHINE_ARMNT;
+     }
+ #else
+ #error Unsupported machine
+--- a/server/thread.c
++++ b/server/thread.c
+@@ -822,6 +822,12 @@
+                 if (CPU_ISSET( i, &set )) mask |= (affinity_t)1 << i;
+     }
+ #endif
++    /* EE: Android parks idle big cores, and a parked core is missing from sched_getaffinity. Every thread is
++     * pinned to this mask, so start from all configured cores. */
++    {
++        long i, count = sysconf( _SC_NPROCESSORS_CONF );
++        for (i = 0; i < count && i < 8 * sizeof(mask); i++) mask |= (affinity_t)1 << i;
++    }
+     if (!mask) mask = ~(affinity_t)0;
+     return mask;
+ }
+--- a/dlls/ddraw/surface.c
++++ b/dlls/ddraw/surface.c
+@@ -1547,6 +1547,47 @@
+             src_impl ? &src_impl->IDirectDrawSurface_iface : NULL, flags);
+ }
+ 
++/* EE: do not drain the whole render queue after every blit; the game blits hundreds of times a second. wined3d
++ * tracks when a surface is busy and makes a later Lock() wait, so the pixels are the same. Only memory owned by
++ * the application can be touched without a Lock(). */
++static DWORD ddraw_surface_blt_sync_flag(const struct ddraw_surface *dst_surface, const struct ddraw_surface *src_surface)
++{
++    return (dst_surface->surface_desc.dwFlags | src_surface->surface_desc.dwFlags) & DDSD_LPSURFACE
++            ? WINED3D_BLT_SYNCHRONOUS : 0;
++}
++
++/* EE: copy a small system memory surface into the command stream instead of queueing a reference to it. The game
++ * locks its cursor surface again right after blitting it, once per frame, and that Lock() would wait for the
++ * whole frame queued before it. */
++static bool ddraw_surface_upload_small(struct ddraw_surface *dst_surface, const RECT *dst_rect,
++        struct ddraw_surface *src_surface, const RECT *src_rect)
++{
++    const DDSURFACEDESC2 *dst_desc = &dst_surface->surface_desc, *src_desc = &src_surface->surface_desc;
++    struct wined3d_resource *src_resource;
++    struct wined3d_map_desc map_desc;
++    struct wined3d_box box;
++
++    if (!(src_desc->ddsCaps.dwCaps & DDSCAPS_SYSTEMMEMORY) || (dst_desc->ddsCaps.dwCaps & DDSCAPS_SYSTEMMEMORY)
++            || ((src_desc->dwFlags | dst_desc->dwFlags) & (DDSD_LPSURFACE | DDSD_CKSRCBLT | DDSD_CKDESTBLT))
++            || memcmp(&src_desc->ddpfPixelFormat, &dst_desc->ddpfPixelFormat, sizeof(src_desc->ddpfPixelFormat))
++            || !(src_desc->ddpfPixelFormat.dwFlags & DDPF_RGB) || src_desc->ddpfPixelFormat.dwRGBBitCount < 16
++            || src_rect->right - src_rect->left != dst_rect->right - dst_rect->left
++            || src_rect->bottom - src_rect->top != dst_rect->bottom - dst_rect->top
++            || (src_rect->right - src_rect->left) * (src_rect->bottom - src_rect->top) > 128 * 128)
++        return false;
++
++    src_resource = wined3d_texture_get_resource(ddraw_surface_get_any_texture(src_surface, DDRAW_SURFACE_READ));
++    wined3d_box_set(&box, src_rect->left, src_rect->top, src_rect->right, src_rect->bottom, 0, 1);
++    if (FAILED(wined3d_resource_map(src_resource, src_surface->sub_resource_idx, &map_desc, &box, WINED3D_MAP_READ)))
++        return false;
++    wined3d_box_set(&box, dst_rect->left, dst_rect->top, dst_rect->right, dst_rect->bottom, 0, 1);
++    wined3d_device_context_update_sub_resource(dst_surface->ddraw->immediate_context,
++            wined3d_texture_get_resource(ddraw_surface_get_any_texture(dst_surface, DDRAW_SURFACE_RW)),
++            dst_surface->sub_resource_idx, &box, map_desc.data, map_desc.row_pitch, map_desc.slice_pitch, 0);
++    wined3d_resource_unmap(src_resource, src_surface->sub_resource_idx);
++    return true;
++}
++
+ static HRESULT ddraw_surface_blt(struct ddraw_surface *dst_surface, const RECT *dst_rect,
+         struct ddraw_surface *src_surface, const RECT *src_rect, DWORD flags, DWORD fill_colour,
+         const struct wined3d_blt_fx *fx, enum wined3d_texture_filter_type filter)
+@@ -1560,7 +1601,7 @@
+         unsigned int location_flags = dst_rect ? DDRAW_SURFACE_RW : DDRAW_SURFACE_WRITE;
+ 
+         wined3d_flags = WINED3DCLEAR_TARGET;
+-        if (!(flags & DDBLT_ASYNC))
++        if (dst_surface->surface_desc.dwFlags & DDSD_LPSURFACE)
+             wined3d_flags |= WINED3DCLEAR_SYNCHRONOUS;
+ 
+         if (!wined3d_colour_from_ddraw_colour(&dst_surface->surface_desc.ddpfPixelFormat,
+@@ -1581,7 +1622,7 @@
+     if (flags & DDBLT_DEPTHFILL)
+     {
+         wined3d_flags = WINED3DCLEAR_ZBUFFER;
+-        if (!(flags & DDBLT_ASYNC))
++        if (dst_surface->surface_desc.dwFlags & DDSD_LPSURFACE)
+             wined3d_flags |= WINED3DCLEAR_SYNCHRONOUS;
+ 
+         if (!wined3d_colour_from_ddraw_colour(&dst_surface->surface_desc.ddpfPixelFormat,
+@@ -1601,8 +1642,11 @@
+         return E_NOTIMPL;
+     }
+ 
+-    if (!(flags & DDBLT_ASYNC))
+-        wined3d_flags |= WINED3D_BLT_SYNCHRONOUS;
++    wined3d_flags |= ddraw_surface_blt_sync_flag(dst_surface, src_surface);
++
++    if (!(flags & ~(DDBLT_ASYNC | DDBLT_WAIT | DDBLT_DONOTWAIT)) && !fx
++            && ddraw_surface_upload_small(dst_surface, dst_rect, src_surface, src_rect))
++        return DD_OK;
+ 
+     return wined3d_device_context_blt(ddraw->immediate_context,
+             ddraw_surface_get_any_texture(dst_surface, DDRAW_SURFACE_RW), dst_surface->sub_resource_idx, dst_rect,
+@@ -4430,7 +4474,7 @@
+ {
+     struct ddraw_surface *dst_impl = impl_from_IDirectDrawSurface7(iface);
+     struct ddraw_surface *src_impl = unsafe_impl_from_IDirectDrawSurface7(src_surface);
+-    DWORD flags = WINED3D_BLT_SYNCHRONOUS;
++    DWORD flags;
+     DWORD src_w, src_h, dst_w, dst_h;
+     HRESULT hr = DD_OK;
+     RECT dst_rect, s;
+@@ -4457,6 +4501,7 @@
+     }
+ 
+     SetRect(&dst_rect, dst_x, dst_y, dst_x + src_w, dst_y + src_h);
++    flags = ddraw_surface_blt_sync_flag(dst_impl, src_impl);
+     if (trans & DDBLTFAST_SRCCOLORKEY)
+         flags |= WINED3D_BLT_SRC_CKEY;
+     if (trans & DDBLTFAST_DESTCOLORKEY)
+--- a/dlls/wined3d/cs.c
++++ b/dlls/wined3d/cs.c
+@@ -2492,6 +2492,29 @@
+             op->sub_resource_idx, op->map_ptr, op->box, op->flags);
+ }
+ 
++/* EE: resources that only the CPU uses stay in system memory, so mapping them needs neither a GL context nor the
++ * worker thread. The game draws from such vertex buffers and updates its cursor in such a surface; asking the
++ * worker cost two round trips per draw, and once per frame a wait for everything queued before. */
++static bool wined3d_resource_is_cpu_buffer(struct wined3d_resource *resource)
++{
++    return resource->type == WINED3D_RTYPE_BUFFER && !(resource->access & WINED3D_RESOURCE_ACCESS_GPU)
++            && (buffer_from_resource(resource)->locations & WINED3D_LOCATION_SYSMEM);
++}
++
++static bool wined3d_resource_is_cpu_surface(struct wined3d_resource *resource, unsigned int sub_resource_idx)
++{
++    const struct wined3d_texture *texture;
++
++    if (resource->type != WINED3D_RTYPE_TEXTURE_2D || (resource->access & WINED3D_RESOURCE_ACCESS_GPU)
++            || resource->map_binding != WINED3D_LOCATION_SYSMEM)
++        return false;
++    texture = texture_from_resource(resource);
++    return sub_resource_idx < texture->level_count * texture->layer_count && texture->level_count == 1
++            && !texture->swapchain && !texture->dirty_regions && !texture->update_map_binding
++            && !(texture->flags & WINED3D_TEXTURE_DC_IN_USE)
++            && texture->sub_resources[sub_resource_idx].locations == WINED3D_LOCATION_SYSMEM;
++}
++
+ HRESULT wined3d_device_context_emit_map(struct wined3d_device_context *context,
+         struct wined3d_resource *resource, unsigned int sub_resource_idx,
+         struct wined3d_map_desc *map_desc, const struct wined3d_box *box, unsigned int flags)
+@@ -2511,10 +2534,39 @@
+         return WINED3D_OK;
+     }
+ 
+-    TRACE_(d3d_perf)("Mapping resource %p (type %u), flags %#x through the CS.\n", resource, resource->type, flags);
++    if (wined3d_resource_is_cpu_buffer(resource))
++    {
++        wined3d_resource_wait_idle(resource);
++        if (SUCCEEDED(hr = resource->resource_ops->resource_sub_resource_map(resource,
++                sub_resource_idx, &map_desc->data, box, flags)))
++            wined3d_resource_get_sub_resource_map_pitch(resource, sub_resource_idx,
++                    &map_desc->row_pitch, &map_desc->slice_pitch);
++        return hr;
++    }
+ 
+     wined3d_resource_wait_idle(resource);
+ 
++    if (wined3d_resource_is_cpu_surface(resource, sub_resource_idx))
++    {
++        struct wined3d_texture *texture = texture_from_resource(resource);
++        struct wined3d_texture_sub_resource *sub_resource = &texture->sub_resources[sub_resource_idx];
++        struct wined3d_bo_address data;
++
++        if (!sub_resource->map_count)
++        {
++            wined3d_texture_get_bo_address(texture, sub_resource_idx, &data, WINED3D_LOCATION_SYSMEM);
++            map_desc->data = resource_offset_map_pointer(resource, sub_resource_idx, (uint8_t *)data.addr, box);
++            wined3d_resource_get_sub_resource_map_pitch(resource, sub_resource_idx,
++                    &map_desc->row_pitch, &map_desc->slice_pitch);
++            sub_resource->map_flags = flags;
++            ++resource->map_count;
++            ++sub_resource->map_count;
++            return WINED3D_OK;
++        }
++    }
++
++    TRACE_(d3d_perf)("Mapping resource %p (type %u), flags %#x through the CS.\n", resource, resource->type, flags);
++
+     /* We might end up invalidating the resource on the CS thread. */
+     invalidate_client_address(resource);
+ 
+@@ -2565,6 +2617,17 @@
+ 
+     wined3d_not_from_cs(context->device->cs);
+ 
++    if (wined3d_resource_is_cpu_buffer(resource))
++        return resource->resource_ops->resource_sub_resource_unmap(resource, sub_resource_idx);
++
++    if (wined3d_resource_is_cpu_surface(resource, sub_resource_idx)
++            && texture_from_resource(resource)->sub_resources[sub_resource_idx].map_count)
++    {
++        --texture_from_resource(resource)->sub_resources[sub_resource_idx].map_count;
++        --resource->map_count;
++        return WINED3D_OK;
++    }
++
+     TRACE_(d3d_perf)("Unmapping resource %p (type %u) through the CS.\n", resource, resource->type);
+ 
+     if (!(op = wined3d_device_context_require_space(context, sizeof(*op), WINED3D_CS_QUEUE_MAP)))

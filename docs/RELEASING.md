@@ -29,6 +29,11 @@ python3 tools/build_packs.py STACK OUT     # runtime / prefix / game packs (zstd
 with its glibc (`glibc/`), Wine 11.0 amd64 new-WoW64 (`wine-full/`), a Wine prefix (`glibc/wine-prefix-console`) and
 an installed Empire Earth 2.00 (`game-test/Empire Earth`). The app installs a pack again only when its SHA-256 changes.
 
+## Our Wine files
+
+`app/src/main/assets/rootfs/opt/wine` holds `wineserver` (arm64), `ddraw.dll` and `wined3d.dll` (32-bit). After
+changing `tools/wine/ee.patch`, rebuild them with `tools/wine/build.sh WORKDIR`; the pack builder uses the same files.
+
 ## Website
 
 ```sh
