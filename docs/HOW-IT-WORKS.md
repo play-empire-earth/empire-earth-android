@@ -48,7 +48,27 @@ Each fails without a useful error. `Session.kt` and the packs apply all of them.
 | The game's `Music Enabled` option 0 (reset before every start) | Wine `dmime` page fault 7–9 minutes into a match under Box64 |
 | `redist/` (Miles sound providers) kept in the game folder | page fault in `Miles Sound System Mixer.dll` about 2 minutes in |
 
-`FASTROUND`, `FASTNAN` and `X87_NO80BITS` stay off as the fidelity baseline requires. `Session.kt` pins `MALLOC_ARENA_MAX=2` everywhere and adds `LP_NUM_THREADS=2` on devices with at most 4.5 GiB RAM (measured on Galaxy S9+ Android 10: lowers in-match total RSS by ~30 MiB with `MALLOC_ARENA_MAX=2` alone and ~54 MiB to 1.21 GiB with both), and `Launch.kt` saves startup failures and log tails for a one-shot report if initialization is interrupted.
+`FASTROUND`, `FASTNAN` and `X87_NO80BITS` stay off as the fidelity baseline requires. `Session.kt` pins `MALLOC_ARENA_MAX=2` (about 30 MiB less RSS on a Galaxy S9+), and `Launch.kt` saves startup failures and log tails for a one-shot report if initialization is interrupted.
+
+## Speed
+
+llvmpipe draws every pixel on the CPU, so drawing decides the frame rate. A frame is a chain: the game's thread, Wine's
+Direct3D thread, then llvmpipe's threads. What keeps the chain short:
+
+| Choice | Why |
+|---|---|
+| `LP_NUM_THREADS` = every core | two threads (v1.0.2 on 4 GB phones) saved about 25 MiB and cost a third of the frame rate |
+| Our `wineserver`: native arm64, all cores | Android parks idle big cores. Wine's server read the cores that were awake when it started and pinned every thread to them for the whole session |
+| Our `ddraw.dll` and `wined3d.dll` | the game's thread waited for the Direct3D thread about 40 000 times a second: after every blit, twice for every vertex buffer it read from system memory, and once per frame for its cursor image. Now it waits only when the data is really in use |
+| Quit sends the game SIGQUIT first | Box64 then writes its translated code to `/ee/home/.cache/box64`, so the next start does not translate it again |
+
+The three files are Wine 11.0 with `tools/wine/ee.patch`, built by `tools/wine/build.sh`. The APK carries them in
+`assets/rootfs` and `Session` puts them into the runtime, so a fix needs no new runtime pack.
+
+Measure real frames, not the view's: count `eglSwapBuffers` calls in the game (Wine 11 presents through EGL), and find
+waits with `WINEDEBUG=+d3d_perf`. Tried on a Galaxy S9+ without success: a Box64 build from December 2026,
+`BOX64_DYNAREC_BIGBLOCK=3`, Mesa 25.2, sleeping instead of yielding while the game waits for Direct3D (half the frame rate), the
+game's "Direct3D Hardware TnL" renderer (28 % slower), 32-bit colour (no faster, 60 MiB more), `csmt=0` (crashes).
 
 ## Sound
 
