@@ -69,8 +69,7 @@ Settings the GPU path depends on:
 
 | Setting | Without it |
 |---|---|
-| `LIBGL_KOPPER_DRI2=1` | frames are drawn but never reach the window (Xvfb has no DRI3) |
-| `MESA_VK_WSI_DEBUG=sw,noshm` | the driver expects DRI3 or System V shared memory, which Android lacks |
+| `LIBGL_KOPPER_DRI2=1` and `MESA_VK_WSI_DEBUG=sw` | frames are drawn but never reach the window (Xvfb has no DRI3); `noshm` is a precaution, since Android has no System V shared memory |
 | `zink-fence-overflow.patch` | wined3d's "infinite" fence waits expire at once and the game stalls at its first screen |
 | the game's plain `Direct3D` renderer | its `Direct3D Hardware TnL` renderer draws correctly but runs three times slower |
 

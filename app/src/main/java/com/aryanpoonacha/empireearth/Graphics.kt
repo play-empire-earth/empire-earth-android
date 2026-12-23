@@ -28,7 +28,7 @@ internal class Graphics(private val state: File, private val version: String) {
             "__EGL_VENDOR_LIBRARY_FILENAMES" to "/ee/gpu-egl.json",
             "VK_DRIVER_FILES" to "/ee/gpu-vulkan.json", "VK_ICD_FILENAMES" to "/ee/gpu-vulkan.json",
             // Xvfb has no DRI3 and Android no System V shared memory: finished frames are copied over the X socket.
-            // Without the first setting frames are drawn but never reach the window.
+            // Without LIBGL_KOPPER_DRI2 or "sw", frames are drawn but never reach the window.
             "LIBGL_KOPPER_DRI2" to "1", "MESA_VK_WSI_DEBUG" to "sw,noshm",
         )
     }
