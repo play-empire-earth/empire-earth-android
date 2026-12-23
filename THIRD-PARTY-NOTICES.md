@@ -10,8 +10,9 @@ The app's own code is GPL-3.0-or-later (`LICENSE`). These components keep their 
 | talloc (`libtalloc.so`) | 2.5.0 | LGPL-3.0 | https://www.samba.org/ftp/talloc/ |
 | libandroid-shmem (`libandroid-shmem.so`) | 0.7 | BSD-3-Clause | https://github.com/termux/libandroid-shmem |
 | zstd-jni | 1.5.6-9 | BSD-2-Clause | https://github.com/luben/zstd-jni |
+| Mesa: zink, Turnip, EGL (`libgallium-*.so`, `libvulkan_freedreno.so`, `libEGL_mesa.so`) | 26.3.3 with [one patch](tools/gpu/zink-fence-overflow.patch) | MIT and [others](https://docs.mesa3d.org/license.html) | https://archive.mesa3d.org/mesa-26.3.3.tar.xz |
 
-The native libraries are the Termux builds of those versions, renamed and given `RUNPATH $ORIGIN`
+The Mesa libraries are built by [tools/gpu/build.sh](tools/gpu/build.sh). The other native libraries are the Termux builds of those versions, renamed and given `RUNPATH $ORIGIN`
 ([termux-packages](https://github.com/termux/termux-packages) has the build recipes).
 
 ## In the downloaded runtime pack

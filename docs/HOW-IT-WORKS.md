@@ -3,9 +3,9 @@
 The app runs the original `Empire Earth.exe` on a phone with direct touch controls.
 Verified on Galaxy S9+ (Snapdragon 845, Android 10) and Galaxy S10e (Snapdragon 855, Android 12), and v1.0 on Pixel 9a (Tensor G4, 8 GB, Android 16). Download page: https://ee-android.pages.dev.
 
-    APK (Kotlin, 3 MB) ─ proot (from the APK's native libraries)
-                         └ Ubuntu arm64 rootfs ─ Xvfb + Mesa llvmpipe ─ Box64 ─ Wine 11 (new WoW64) ─ Empire Earth.exe
-    framebuffer file (Xvfb -fbdir) → GameView (OpenGL ES texture, 4:3 letterbox)
+    APK (Kotlin, 13 MB) ─ proot (from the APK's native libraries)
+                         └ Ubuntu arm64 rootfs ─ Xvfb + Mesa (GPU or CPU) ─ Box64 ─ Wine 11 (new WoW64) ─ Empire Earth.exe
+    framebuffer file (Xvfb -fbdir) + X DAMAGE events → GameView (OpenGL ES texture, 4:3 letterbox)
     touch → Gestures → GameInput: cursor written into the game's memory, buttons and keys through XTEST
     Wine → ALSA → FIFO (/tmp/snd) → GameAudio → AudioTrack
 
@@ -49,6 +49,33 @@ Each fails without a useful error. `Session.kt` and the packs apply all of them.
 | `redist/` (Miles sound providers) kept in the game folder | page fault in `Miles Sound System Mixer.dll` about 2 minutes in |
 
 `FASTROUND`, `FASTNAN` and `X87_NO80BITS` stay off as the fidelity baseline requires. `Session.kt` pins `MALLOC_ARENA_MAX=2` everywhere and adds `LP_NUM_THREADS=2` on devices with at most 4.5 GiB RAM (measured on Galaxy S9+ Android 10: lowers in-match total RSS by ~30 MiB with `MALLOC_ARENA_MAX=2` alone and ~54 MiB to 1.21 GiB with both), and `Launch.kt` saves startup failures and log tails for a one-shot report if initialization is interrupted.
+
+## Graphics
+
+The game draws with Direct3D 7, which Wine's wined3d turns into OpenGL. Two Mesa drivers can carry that out:
+
+- **GPU**: zink (OpenGL on Vulkan) on Turnip (Vulkan on Adreno), talking to Qualcomm's `/dev/kgsl-3d0`, which Android
+  lets every app open. The APK carries this driver ([tools/gpu](../tools/gpu)); `Session` binds the APK's native
+  library folder into the rootfs at `/opt/ee/gpu`.
+- **CPU**: llvmpipe from the runtime pack. It works on every phone.
+
+`Graphics.kt` picks one at every start. Before the game, `libgpu-probe.so` opens a window as Wine does, draws eight
+textured, blended and depth-tested frames, and compares pixels in the back buffer and on the X screen (about a second).
+Anything but the right picture (Mali, PowerVR, an older Adreno, no access to the device, a driver bug) means the CPU.
+If a start on the GPU crashes or never reaches the menu, the next start uses the CPU; the one after tries the GPU again,
+and a second failure keeps the CPU until the app is updated. The probe's verdict is in `gpu.log` and in the failure report.
+
+Settings the GPU path depends on:
+
+| Setting | Without it |
+|---|---|
+| `LIBGL_KOPPER_DRI2=1` | frames are drawn but never reach the window (Xvfb has no DRI3) |
+| `MESA_VK_WSI_DEBUG=sw,noshm` | the driver expects DRI3 or System V shared memory, which Android lacks |
+| `zink-fence-overflow.patch` | wined3d's "infinite" fence waits expire at once and the game stalls at its first screen |
+| the game's plain `Direct3D` renderer | its `Direct3D Hardware TnL` renderer draws correctly but runs three times slower |
+
+Mesa 26.3.3's Turnip knows Adreno 6xx, 7xx and 8xx. Adreno 5xx and older use the CPU. The picture is copied from
+the GPU to Xvfb and uploaded again by `GameView`; `ScreenChanges` triggers that upload once per new picture.
 
 ## Sound
 

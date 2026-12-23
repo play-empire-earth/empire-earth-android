@@ -14,6 +14,11 @@ import java.nio.ByteOrder
  * [GameInput] owns one for input, [ScreenChanges] another.
  */
 class XClient(private val socketPath: String) {
+    private companion object {
+        const val SETTLE_MS = 4L
+        val SYNC = byteArrayOf(43, 0, 1, 0)                                                                 // GetInputFocus
+    }
+
     private var socket: LocalSocket? = null
     private lateinit var input: InputStream
     private lateinit var output: OutputStream
@@ -62,7 +67,11 @@ class XClient(private val socketPath: String) {
         return (reply[9].toInt() and 0xff) to (reply[10].toInt() and 0xff)
     }
 
-    /** Blocks forever, calling [changed] after each burst of drawing on the screen; ends by [close] or an IOException. */
+    /**
+     * Blocks forever, calling [changed] once for each finished picture; ends by [close] or an IOException. The GPU
+     * driver sends a frame in several pieces over a few milliseconds, so a picture counts as finished when nothing was
+     * drawn for [SETTLE_MS], or after three such waits if drawing never pauses.
+     */
     fun watchScreen(changed: () -> Unit) {
         val (damage, event) = extension("DAMAGE")
         output.write(le(12).put(damage.toByte()).put(0).putShort(3).putInt(1).putInt(1).array())            // QueryVersion
@@ -70,15 +79,18 @@ class XClient(private val socketPath: String) {
         output.write(le(16).put(damage.toByte()).put(1).putShort(4).putInt(resourceBase).putInt(root)
             .put(3).put(ByteArray(3)).array())                                                              // Create, NonEmpty
         socket?.soTimeout = 0
-        // Re-arms the notification, then asks for a reply: the server first finishes the frame it is receiving.
-        val next = le(20).put(damage.toByte()).put(3).putShort(4).putInt(resourceBase).putInt(0).putInt(0)      // Subtract
-            .put(43).put(0).putShort(1).array()                                                             // GetInputFocus
-        var asked = false; var more = false
+        val rearm = le(16).put(damage.toByte()).put(3).putShort(4).putInt(resourceBase).putInt(0).putInt(0).array()  // Subtract
         while (true) {
-            when (read(32)[0].toInt() and 0x7f) {
-                event -> if (asked) more = true else { output.write(next); asked = true }
-                1 -> { changed(); asked = more; if (more) output.write(next); more = false }
-            }
+            while (read(32)[0].toInt() and 0x7f != event) { }
+            var waits = 0
+            do {
+                output.write(rearm)
+                Thread.sleep(SETTLE_MS)
+                output.write(SYNC)                          // its reply comes after every notification so far
+                var drawn = false
+                while (true) when (read(32)[0].toInt() and 0x7f) { event -> drawn = true; 1 -> break }
+                if (!drawn || ++waits % 3 == 0) changed()
+            } while (drawn)
         }
     }
 
@@ -94,7 +106,7 @@ class XClient(private val socketPath: String) {
     }
 
     /** Round trip (GetInputFocus), so everything sent so far has been processed. */
-    fun sync() { output.write(le(4).put(43).put(0).putShort(1).array()); read(32) }
+    fun sync() { output.write(SYNC); read(32) }
 
     /** Size of the game's window inside the Wine desktop, else the desktop's or the screen's. */
     fun gameSize(): Pair<Int, Int> {

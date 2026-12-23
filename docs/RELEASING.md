@@ -3,7 +3,13 @@
 ## App
 
 1. Raise `versionCode` and `versionName` in `app/build.gradle.kts`.
-2. Build and sign (the keystore and its password live outside Git):
+2. Build the GPU driver into `app/gpu/` (not in Git; a release build refuses to run without it):
+
+   ```sh
+   tools/gpu/build.sh /path/to/work       # Mesa from its release tarball, cross-compiled in Docker
+   ```
+
+3. Build and sign (the keystore and its password live outside Git):
 
    ```sh
    EE_KEYSTORE=/path/ee-release.jks EE_KEYSTORE_PASSWORD=… ./gradlew :app:testDebugUnitTest :app:assembleRelease
@@ -11,13 +17,13 @@
    sha256sum EmpireEarth.apk > EmpireEarth.apk.sha256
    ```
 
-3. Tag and publish the release with both files:
+4. Tag and publish the release with both files:
 
    ```sh
    gh release create vX.Y EmpireEarth.apk EmpireEarth.apk.sha256 --title "Empire Earth for Android X.Y" --notes "…SHA-256…"
    ```
 
-4. Put the same `EmpireEarth.apk` on the website (below) and check it with [VERIFY.md](VERIFY.md).
+5. Put the same `EmpireEarth.apk` on the website (below) and check it with [VERIFY.md](VERIFY.md).
 
 ## Packs
 

@@ -130,7 +130,9 @@ class Session(private val context: Application, private val dirs: Dirs) {
         val args = mutableListOf(File(dirs.nativeLibs, "libproot.so").path, "--kill-on-exit")
         if (fakeRoot) args += "-0"
         args += listOf("-r", dirs.rootfs.path, "-b", "/dev", "-b", "/proc", "-b", "/sys",
-            "-b", "${dirs.ee.path}:/ee", "-b", "${dirs.tmp.path}:/tmp", "-w", workdir)
+            "-b", "${dirs.ee.path}:/ee", "-b", "${dirs.tmp.path}:/tmp")
+        if (gpu) args += listOf("-b", "${dirs.nativeLibs.path}:${Graphics.MOUNT}")
+        args += listOf("-w", workdir)
         args += command
         val pb = ProcessBuilder(args)
         val env = pb.environment()
@@ -187,8 +189,9 @@ class Session(private val context: Application, private val dirs: Dirs) {
     private fun gpuWorks(): Boolean {
         val log = File(dirs.logs, "gpu.log")
         log.delete()
-        if (!File(Graphics.DEVICE).exists() || !File(dirs.rootfs, Graphics.PROBE).canExecute()) return false
-        val probe = proot(false, "/ee", Graphics.PROBE, gpu = true).redirectErrorStream(true).redirectOutput(log).start()
+        if (!File(Graphics.DEVICE).exists() || !File(dirs.nativeLibs, Graphics.PROBE).canExecute()) return false
+        for ((name, text) in Graphics.MANIFESTS) File(dirs.ee, name).writeText(text)
+        val probe = proot(false, "/ee", "${Graphics.MOUNT}/${Graphics.PROBE}", gpu = true).redirectErrorStream(true).redirectOutput(log).start()
         val done = probe.waitFor(15, TimeUnit.SECONDS)
         if (!done) probe.destroyForcibly()
         return done && probe.exitValue() == 0

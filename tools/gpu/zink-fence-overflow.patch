@@ -1,0 +1,17 @@
+zink: treat a huge finite fence timeout as infinite
+
+Wine's wined3d waits with INT64_MAX ns. os_time_get_absolute_timeout() saturates the overflowing deadline to
+OS_TIMEOUT_INFINITE, which is -1 as int64_t, so every wait on a batch that is not submitted yet expired at once.
+
+--- a/src/gallium/drivers/zink/zink_fence.c
++++ b/src/gallium/drivers/zink/zink_fence.c
+@@ -156,6 +156,9 @@
+ zink_fence_finish(struct zink_screen *screen, struct pipe_context *pctx, struct zink_tc_fence *mfence,
+                   uint64_t timeout_ns)
+ {
++   if (timeout_ns >= INT64_MAX - (uint64_t)os_time_get_nano())
++      timeout_ns = OS_TIMEOUT_INFINITE;
++
+    pctx = threaded_context_unwrap_sync(pctx);
+    struct zink_context *ctx = zink_context(pctx);
+ 

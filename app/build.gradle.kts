@@ -41,6 +41,9 @@ android {
         }
     }
 
+    // The GPU driver that tools/gpu/build.sh writes (not in Git). Without it the app draws on the CPU.
+    sourceSets["main"].jniLibs.srcDir("gpu")
+
     buildFeatures { buildConfig = true }
     packaging { jniLibs { useLegacyPackaging = true } }   // proot and its loader must exist as real files
     compileOptions {
@@ -54,6 +57,10 @@ android {
         fatal += setOf("NewApi", "InlinedApi")
     }
     testOptions { unitTests.isReturnDefaultValues = true }
+}
+
+tasks.matching { it.name == "assembleRelease" }.configureEach {
+    doFirst { check(file("gpu/arm64-v8a/libgpu-probe.so").exists()) { "Run tools/gpu/build.sh first (docs/RELEASING.md)" } }
 }
 
 dependencies {

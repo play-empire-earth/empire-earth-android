@@ -4,7 +4,7 @@ import java.io.File
 
 /**
  * Chooses how each start draws: on the phone's Adreno GPU (Mesa zink on Turnip, talking to /dev/kgsl-3d0) or on the
- * CPU (Mesa llvmpipe), which works everywhere. The GPU is used only after tools/gpu-probe.c has drawn a test picture
+ * CPU (Mesa llvmpipe), which works everywhere. The GPU is used only after tools/gpu/probe.c has drawn a test picture
  * in this runtime and read the right pixels back from the screen.
  *
  * A start on the GPU that ends in a crash, or never reaches the game, makes the next start use the CPU. The GPU then
@@ -13,12 +13,20 @@ import java.io.File
 internal class Graphics(private val state: File, private val version: String) {
     companion object {
         const val DEVICE = "/dev/kgsl-3d0"
-        const val PROBE = "/opt/ee/gpu-probe"
+        /** Where the driver from tools/gpu, packed as the APK's native libraries, appears inside the rootfs. */
+        const val MOUNT = "/opt/ee/gpu"
+        const val PROBE = "libgpu-probe.so"
+
+        private fun manifest(library: String) =
+            """{"file_format_version": "1.0.0", "ICD": {"library_path": "$MOUNT/$library", "api_version": "1.3.0"}}"""
+
+        /** The files that point GLVND and the Vulkan loader at the driver. */
+        val MANIFESTS = mapOf("gpu-egl.json" to manifest("libEGL_mesa.so"), "gpu-vulkan.json" to manifest("libvulkan_freedreno.so"))
 
         val GPU_ENV = mapOf(
             "GALLIUM_DRIVER" to "zink", "MESA_LOADER_DRIVER_OVERRIDE" to "zink",
-            "__EGL_VENDOR_LIBRARY_FILENAMES" to "/opt/ee/gpu/egl.json",
-            "VK_DRIVER_FILES" to "/opt/ee/gpu/turnip.json", "VK_ICD_FILENAMES" to "/opt/ee/gpu/turnip.json",
+            "__EGL_VENDOR_LIBRARY_FILENAMES" to "/ee/gpu-egl.json",
+            "VK_DRIVER_FILES" to "/ee/gpu-vulkan.json", "VK_ICD_FILENAMES" to "/ee/gpu-vulkan.json",
             // Xvfb has no DRI3 and Android no System V shared memory: finished frames are copied over the X socket.
             // Without the first setting frames are drawn but never reach the window.
             "LIBGL_KOPPER_DRI2" to "1", "MESA_VK_WSI_DEBUG" to "sw,noshm",

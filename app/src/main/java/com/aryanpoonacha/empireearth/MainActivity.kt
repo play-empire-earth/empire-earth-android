@@ -205,7 +205,7 @@ class MainActivity : Activity() {
             "• Back or Menu: the game menu; hold Menu to quit; ⌨ opens the keyboard\n" +
             "Single player only: the game's Multiplayer screen can freeze here."
         const val ABOUT = "Empire Earth for Android runs the original Empire Earth (2001) on your phone: Box64 runs " +
-            "Wine on an Ubuntu arm64 userland under proot, with software OpenGL (Mesa llvmpipe).\n\n" +
+            "Wine on an Ubuntu arm64 userland under proot, with Mesa drawing on the GPU (Adreno) or the CPU.\n\n" +
             "This is an independent, non-commercial project. It is not affiliated with, endorsed by or sponsored by " +
             "the publishers or rights holders of Empire Earth. Use requires a legitimately obtained copy of the game.\n\n" +
             "Open-source components: proot (GPL-2.0), talloc (LGPL-3.0), libandroid-shmem (BSD-3-Clause), " +
