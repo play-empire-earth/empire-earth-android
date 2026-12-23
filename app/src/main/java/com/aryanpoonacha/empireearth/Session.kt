@@ -222,11 +222,24 @@ class Session(private val context: Application, private val dirs: Dirs) {
 
     /** Ends the game and everything it started: every process of this app except the app itself. */
     private fun stopAll() {
-        try { killChildren() } finally {
+        try { saveTranslations(); killChildren() } finally {
             game?.destroyForcibly(); xvfb?.destroyForcibly()
             xvfb = null; game = null
             audio.stop()
         }
+    }
+
+    /**
+     * Box64 writes the code it translated to its cache when a program exits by itself or gets SIGQUIT, never on
+     * SIGTERM. Without this the next start translates the game and Wine's Direct3D all over again.
+     */
+    private fun saveTranslations() {
+        val game = File("/proc").listFiles { f -> f.name.all(Char::isDigit) }?.firstOrNull { p ->
+            runCatching { File(p, "cmdline").readText().contains("\u0000Empire Earth.exe\u0000") }.getOrDefault(false)
+        } ?: return
+        runCatching { Os.kill(game.name.toInt(), OsConstants.SIGQUIT) }
+        val deadline = SystemClock.elapsedRealtime() + 5_000
+        while (game.exists() && SystemClock.elapsedRealtime() < deadline) Thread.sleep(50)
     }
 
     private fun killChildren() {
