@@ -27,6 +27,10 @@ class LaunchTest {
         assertFalse(Launch.crashed(dirs))
         log.appendText("wine: Unhandled page fault on read access to 00004985 at address 7BA4AC83 (thread 00ac), starting debugger...\n")
         assertTrue(Launch.crashed(dirs))
+        log.appendText("module or thread listed by the debugger\n".repeat(200))
+        assertTrue(Launch.crashed(dirs))
+        log.writeText("00e8:err:seh:dispatch_exception ignoring exception c0000005\n")
+        assertFalse(Launch.crashed(dirs))
         log.writeText("00e8:err:seh:NtRaiseException Exception frame is not in stack limits => unable to dispatch exception.\n")
         assertTrue(Launch.crashed(dirs))
         assertNotNull(Launch.failure(true, false, 0, null, false, crashed = true))
@@ -55,14 +59,23 @@ class LaunchTest {
 
         assertFalse(start(works = false).second)            // no working GPU: the CPU, with nothing held against it
         assertFalse(file.exists())
-        start().let { (g, gpu) -> assertTrue(gpu); g.ready(); g.end(failed = false) }
+        start().let { (g, gpu) -> assertTrue(gpu); g.ready(); g.end(worked = true) }
         assertFalse(file.exists())
 
-        start().let { (g, gpu) -> assertTrue(gpu); g.ready(); g.end(failed = true) }       // crashed in play
+        start().let { (g, gpu) -> assertTrue(gpu); g.ready(); g.end(worked = false) }       // crashed in play
         assertFalse(start().second)                         // so the next start uses the CPU
         assertTrue(start().second)                          // one more chance, and the app dies before the menu
         repeat(3) { assertFalse(start().second) }
+        assertFalse(Graphics(file, "6").enabled)
         assertTrue(start(version = "7").second)             // an update tries again
+
+        file.delete()
+        repeat(4) { start().let { (g, gpu) -> assertTrue(gpu); g.end(worked = null) } }    // quit while loading
+        assertFalse(file.exists())
+        Graphics(file, "6").enabled = false                 // the player's own choice
+        repeat(3) { assertFalse(start().second) }
+        Graphics(file, "6").enabled = true
+        assertTrue(start().second)
 
         file.delete()
         start().let { (g, _) -> g.ready() }                 // Android ended the app in the middle of a match

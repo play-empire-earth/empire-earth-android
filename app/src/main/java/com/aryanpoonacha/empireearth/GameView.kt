@@ -38,6 +38,7 @@ open class GameView(context: Context, private val framebuffer: File, private val
         setEGLContextClientVersion(2)
         setRenderer(renderer)
         renderMode = RENDERMODE_WHEN_DIRTY
+        input.onResize = ::requestRender
         isFocusable = true; isFocusableInTouchMode = true
     }
 
@@ -79,7 +80,6 @@ open class GameView(context: Context, private val framebuffer: File, private val
         private var inode = 0L
         private val header = ByteBuffer.allocateDirect(100).order(ByteOrder.BIG_ENDIAN)
         private var frame = ByteBuffer.allocateDirect(0)
-        private var frames = 0
         private var fbWidth = 0; private var fbHeight = 0; private var pixels = 0
         private var viewW = 1; private var viewH = 1
         private var cropW = 0; private var cropH = 0
@@ -109,7 +109,7 @@ open class GameView(context: Context, private val framebuffer: File, private val
             if (viewW <= 0 || viewH <= 0) return
             // Every Xvfb start writes a new file; reading the previous one would show a frozen picture.
             try {
-                if (file != null && ++frames % 30 == 0 && Os.stat(framebuffer.path).st_ino != inode) close()
+                if (file != null && Os.stat(framebuffer.path).st_ino != inode) close()
                 if (file == null && !open()) { close(); return }
                 val cw = input.gameWidth.coerceIn(1, fbWidth); val ch = input.gameHeight.coerceIn(1, fbHeight)
                 val bytes = fbWidth * 4 * ch

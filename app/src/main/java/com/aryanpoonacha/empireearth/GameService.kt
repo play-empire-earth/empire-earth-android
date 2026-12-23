@@ -96,7 +96,7 @@ class GameService : Service() {
         val current = session
         session = null
         val reason = Launch.failure(current?.ready == true, current?.quitting == true && activityFailure == null,
-            current?.exitCode, activityFailure ?: error, current?.procDenied == true, Launch.crashed(dirs))
+            current?.exitCode, activityFailure ?: error, current?.procDenied == true, current?.crashed == true)
         current?.end(failed = reason != null)      // the input thread must not overwrite or delete the final report
         if (reason == null) dirs.launchDiag.delete() else {
             Log.e("EE", reason, error)

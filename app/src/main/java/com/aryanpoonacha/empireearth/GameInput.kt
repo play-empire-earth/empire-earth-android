@@ -26,6 +26,7 @@ class GameInput(socketPath: String) {
 
     @Volatile var gameWidth = Session.WIDTH; private set
     @Volatile var gameHeight = Session.HEIGHT; private set
+    @Volatile var onResize: () -> Unit = {}
     /** True once the game's cursor is found: the game is up and touch lands exactly. */
     @Volatile var ready = false; private set
     val procDenied get() = cursor.procDenied
@@ -50,7 +51,7 @@ class GameInput(socketPath: String) {
         safely {
             connected()
             val (w, h) = x.gameSize()
-            gameWidth = w; gameHeight = h
+            if (w != gameWidth || h != gameHeight) { gameWidth = w; gameHeight = h; onResize() }
             val now = SystemClock.uptimeMillis()
             if (!cursor.attached && now >= nextAttach) { nextAttach = now + 2000; cursor.attach() }
             ready = cursor.attached && cursor.get() != null

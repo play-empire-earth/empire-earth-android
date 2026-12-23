@@ -9,13 +9,19 @@ import java.io.File
  *
  * A start on the GPU that ends in a crash, or never reaches the game, makes the next start use the CPU. The GPU then
  * gets one more chance, because the game can also crash by itself; a second failure keeps the CPU until the next update.
+ * The player can switch either way on the first screen, for what no test sees: a wrong or frozen picture.
  */
 internal class Graphics(private val state: File, private val version: String) {
+    constructor(dirs: Dirs) : this(dirs.gpuState, BuildConfig.VERSION_CODE.toString())
+
     companion object {
-        const val DEVICE = "/dev/kgsl-3d0"
+        private const val DEVICE = "/dev/kgsl-3d0"
         /** Where the driver from tools/gpu, packed as the APK's native libraries, appears inside the rootfs. */
         const val MOUNT = "/opt/ee/gpu"
-        const val PROBE = "libgpu-probe.so"
+        private const val PROBE = "libgpu-probe.so"
+        const val PROBE_PATH = "$MOUNT/$PROBE"
+
+        fun available(dirs: Dirs) = File(DEVICE).exists() && File(dirs.nativeLibs, PROBE).canExecute()
 
         private fun manifest(library: String) =
             """{"file_format_version": "1.0.0", "ICD": {"library_path": "$MOUNT/$library", "api_version": "1.3.0"}}"""
@@ -43,6 +49,10 @@ internal class Graphics(private val state: File, private val version: String) {
 
     private var before: Trust? = null       // set while a GPU start is in progress
 
+    var enabled: Boolean
+        get() = trust != Trust.NONE
+        set(on) { trust = if (on) Trust.FULL else Trust.NONE }
+
     /** Decides this start. [works] runs the self-test. */
     fun begin(works: () -> Boolean): Boolean {
         val now = trust
@@ -59,9 +69,10 @@ internal class Graphics(private val state: File, private val version: String) {
     /** The game reached its menu, so an app that Android ends from here on says nothing about the GPU. */
     fun ready() { before?.let { trust = it } }
 
-    fun end(failed: Boolean) {
-        if (before == null) return
-        if (failed) failed() else trust = Trust.FULL
+    /** [worked] is null when the game ended for a reason that says nothing about the GPU. */
+    fun end(worked: Boolean?) {
+        val start = before ?: return
+        when (worked) { true -> trust = Trust.FULL; false -> failed(); null -> trust = start }
         before = null
     }
 

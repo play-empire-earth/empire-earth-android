@@ -81,9 +81,10 @@ The game draws with Direct3D 7, which Wine's wined3d turns into OpenGL. Two Mesa
 
 `Graphics.kt` picks one at every start. Before the game, `libgpu-probe.so` opens a window as Wine does, draws eight
 textured, blended and depth-tested frames, and compares pixels in the back buffer and on the X screen (about a second).
-Anything but the right picture (Mali, PowerVR, an older Adreno, no access to the device, a driver bug) means the CPU.
+Anything but the right picture within 15 seconds (Mali, PowerVR, an older Adreno, no access to the device, a driver bug) means the CPU.
 If a start on the GPU crashes (Wine's log tells; its exit code is 0 either way) or never reaches the menu, the next start uses the CPU; the one after tries the GPU again,
-and a second failure keeps the CPU until the app is updated. The probe's verdict is in `gpu.log` and in the failure report.
+and a second failure keeps the CPU until the app is updated. Quitting while the game loads counts for neither side. No test sees a picture
+that is wrong or freezes later, so the first screen has a switch between the two. The probe's verdict is in `gpu.log` and in the failure report.
 
 Settings the GPU path depends on:
 

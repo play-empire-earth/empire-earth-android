@@ -98,13 +98,14 @@ class Session(private val context: Application, private val dirs: Dirs) {
     private var xvfb: Process? = null
     private var game: Process? = null
     @Volatile var exitCode: Int? = null; private set
+    @Volatile var crashed = false; private set
 
     @Volatile var quitting = false; private set
     @Volatile var ready = false; private set
     @Volatile var procDenied = false; private set
     @Volatile private var ended = false
     private val gpuLog = File(dirs.logs, "gpu.log")
-    private val graphics = Graphics(dirs.gpuState, BuildConfig.VERSION_CODE.toString())
+    private val graphics = Graphics(dirs)
     private val runtimeEnv by lazy { env(Runtime.getRuntime().availableProcessors()) }
 
     @Synchronized fun quit() {
@@ -114,7 +115,11 @@ class Session(private val context: Application, private val dirs: Dirs) {
 
     @Synchronized fun end(failed: Boolean) {
         ended = true
-        graphics.end(failed || !ready)
+        graphics.end(when {
+            ready -> !failed
+            quitting || procDenied -> null          // the player left early, or the phone hides the cursor: not the GPU's doing
+            else -> false
+        })
     }
 
     @Synchronized private fun phase(name: String) {
@@ -182,7 +187,7 @@ class Session(private val context: Application, private val dirs: Dirs) {
         check(!quitting && xvfb!!.isAlive) { "the display exited during startup" }
         exitCode = null
         phase("testing the GPU")
-        gpuLog.writeText("Not tried: the GPU failed before")
+        gpuLog.writeText("Not tried: switched off, or the GPU failed before")
         val gpu = graphics.begin(::gpuWorks)
         check(!quitting)
         phase("launching game")
@@ -194,15 +199,16 @@ class Session(private val context: Application, private val dirs: Dirs) {
 
     /** Draws a test picture on the GPU in the game's own environment; its one-line verdict goes to gpu.log. */
     private fun gpuWorks(): Boolean {
-        if (!File(Graphics.DEVICE).exists() || !File(dirs.nativeLibs, Graphics.PROBE).canExecute()) {
+        if (!Graphics.available(dirs)) {
             gpuLog.writeText("No Adreno GPU device or no driver")
             return false
         }
         for ((name, text) in Graphics.MANIFESTS) File(dirs.ee, name).writeText(text)
-        val probe = proot(false, "/ee", "${Graphics.MOUNT}/${Graphics.PROBE}", gpu = true).redirectErrorStream(true).redirectOutput(gpuLog).start()
-        val done = probe.waitFor(15, TimeUnit.SECONDS)
-        if (!done) probe.destroyForcibly()
-        return done && probe.exitValue() == 0
+        val probe = proot(false, "/ee", Graphics.PROBE_PATH, gpu = true).redirectErrorStream(true).redirectOutput(gpuLog).start()
+        // It ends itself after 15 s. If even that fails it is stuck in the driver: give up this start, which ends every
+        // process, rather than run the game beside it. The next start then uses the CPU.
+        check(probe.waitFor(30, TimeUnit.SECONDS)) { "The GPU test did not finish. The next start draws on the CPU." }
+        return probe.exitValue() == 0
     }
 
     /** Blocks until the game exits, then takes the display down with it. */
@@ -214,6 +220,7 @@ class Session(private val context: Application, private val dirs: Dirs) {
                 if (quitting) return -1
                 check(xvfb?.isAlive == true) { "the display exited unexpectedly" }
             }
+            crashed = Launch.crashed(dirs)
             return process.exitValue().also { exitCode = it }
         } finally { stopAll() }
     }

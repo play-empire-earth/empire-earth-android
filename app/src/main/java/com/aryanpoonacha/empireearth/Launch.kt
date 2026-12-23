@@ -9,7 +9,9 @@ import java.io.RandomAccessFile
 
 internal object Launch {
     /** Wine's desktop exits with 0 even when the game in it crashed; only its log tells. */
-    fun crashed(dirs: Dirs) = tail(dirs, "game.log").let { "wine: Unhandled" in it || ":err:seh:" in it }
+    fun crashed(dirs: Dirs) = runCatching {
+        File(dirs.logs, "game.log").useLines { lines -> lines.any { "wine: Unhandled" in it || ":err:seh:NtRaiseException" in it } }
+    }.getOrDefault(false)
 
     fun failure(ready: Boolean, quit: Boolean, code: Int?, error: Throwable?, denied: Boolean, crashed: Boolean = false): String? = when {
         quit -> null

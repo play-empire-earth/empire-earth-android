@@ -80,6 +80,7 @@ class XClient(private val socketPath: String) {
             .put(3).put(ByteArray(3)).array())                                                              // Create, NonEmpty
         socket?.soTimeout = 0
         val rearm = le(16).put(damage.toByte()).put(3).putShort(4).putInt(resourceBase).putInt(0).putInt(0).array()  // Subtract
+        changed()                                       // whatever was drawn before this watch began
         while (true) {
             while (read(32)[0].toInt() and 0x7f != event) { }
             var waits = 0
