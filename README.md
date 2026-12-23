@@ -18,7 +18,7 @@ in software), and the app shows the picture and turns touch into the game's own 
 | | |
 |---|---|
 | Phones | Android 10 or newer, 64-bit ARM (v1.0.2 verified on Galaxy S9+ / Android 10 and Galaxy S10e / Android 12; v1.0 verified on Pixel 9a / Android 16) |
-| Download | a 13 MB app, then 570 MB of game and runtime on first start (about 2.5 GB on disk) |
+| Download | an 11 MB app, then 570 MB of game and runtime on first start (about 2.5 GB on disk) |
 | Plays | single player: random maps, campaigns, scenarios, saved games |
 | Sound | sound effects and voices; the game's music option stays off ([why](docs/HOW-IT-WORKS.md#sound)) |
 | Not supported | multiplayer (the game's online screen freezes under the app) |

@@ -3,7 +3,7 @@
 The app runs the original `Empire Earth.exe` on a phone with direct touch controls.
 Verified on Galaxy S9+ (Snapdragon 845, Android 10) and Galaxy S10e (Snapdragon 855, Android 12), and v1.0 on Pixel 9a (Tensor G4, 8 GB, Android 16). Download page: https://ee-android.pages.dev.
 
-    APK (Kotlin, 13 MB) ─ proot (from the APK's native libraries)
+    APK (Kotlin, 11 MB) ─ proot (from the APK's native libraries)
                          └ Ubuntu arm64 rootfs ─ Xvfb + Mesa (GPU or CPU) ─ Box64 ─ Wine 11 (new WoW64) ─ Empire Earth.exe
     framebuffer file (Xvfb -fbdir) + X DAMAGE events → GameView (OpenGL ES texture, 4:3 letterbox)
     touch → Gestures → GameInput: cursor written into the game's memory, buttons and keys through XTEST
