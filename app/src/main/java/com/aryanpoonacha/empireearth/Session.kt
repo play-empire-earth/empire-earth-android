@@ -85,8 +85,8 @@ class Session(private val context: Application, private val dirs: Dirs) {
             "WINEDLLOVERRIDES" to "ddraw,wined3d=b;winemenubuilder.exe,mscoree,mshtml,iexplore.exe=d",
         )
 
-        internal fun env(totalMem: Long): Map<String, String> =
-            if (totalMem <= 4608L shl 20) BASE_ENV + ("LP_NUM_THREADS" to "2") else BASE_ENV
+        // Drawing is the slowest part of a frame, so llvmpipe gets every core; its own count misses parked ones.
+        internal fun env(cores: Int) = BASE_ENV + ("LP_NUM_THREADS" to "$cores")
 
         /** Our builds of three Wine files (tools/wine), kept in the APK so that a fix needs no new runtime pack. */
         private val WINE_FILES = listOf("bin/wineserver", "lib/wine/i386-windows/ddraw.dll", "lib/wine/i386-windows/wined3d.dll")
@@ -102,7 +102,7 @@ class Session(private val context: Application, private val dirs: Dirs) {
     @Volatile var ready = false; private set
     @Volatile var procDenied = false; private set
     @Volatile private var ended = false
-    private val runtimeEnv by lazy { env(Launch.memory(context).totalMem) }
+    private val runtimeEnv by lazy { env(Runtime.getRuntime().availableProcessors()) }
 
     @Synchronized fun quit() {
         quitting = true
