@@ -18,6 +18,21 @@ class LaunchTest {
         assertTrue(Launch.failure(false, false, null, LinkageError("missing"), false)!!.contains("LinkageError: missing"))
     }
 
+    @Test fun aCrashShowsInTheLogBecauseWineExitsWithZero() {
+        val dirs = Dirs(temp.root, temp.newFolder(), temp.newFolder())
+        assertFalse(Launch.crashed(dirs))
+        dirs.logs.mkdirs()
+        val log = File(dirs.logs, "game.log")
+        log.writeText("002c:err:winediag:getaddrinfo Failed to resolve your host name IP\n")
+        assertFalse(Launch.crashed(dirs))
+        log.appendText("wine: Unhandled page fault on read access to 00004985 at address 7BA4AC83 (thread 00ac), starting debugger...\n")
+        assertTrue(Launch.crashed(dirs))
+        log.writeText("00e8:err:seh:NtRaiseException Exception frame is not in stack limits => unable to dispatch exception.\n")
+        assertTrue(Launch.crashed(dirs))
+        assertNotNull(Launch.failure(true, false, 0, null, false, crashed = true))
+        assertNull(Launch.failure(true, true, 0, null, false, crashed = true))
+    }
+
     @Test fun interruptedLaunchSurvivesRestartWithBoundedLogsAndIsConsumedOnce() {
         val dirs = Dirs(temp.root, temp.newFolder(), temp.newFolder())
         dirs.logs.mkdirs()
