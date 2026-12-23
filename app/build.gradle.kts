@@ -33,6 +33,8 @@ android {
     }
 
     buildTypes {
+        // Beside the released app, so tests never touch its packs or saves.
+        debug { applicationIdSuffix = ".perf" }
         release {
             isMinifyEnabled = false
             signingConfig = if (System.getenv("EE_KEYSTORE") != null) signingConfigs["release"] else signingConfigs["debug"]
