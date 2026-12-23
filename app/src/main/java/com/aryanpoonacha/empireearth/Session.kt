@@ -99,6 +99,7 @@ class Session(private val context: Application, private val dirs: Dirs) {
     @Volatile var ready = false; private set
     @Volatile var procDenied = false; private set
     @Volatile private var ended = false
+    private val gpuLog = File(dirs.logs, "gpu.log")
     private val graphics = Graphics(dirs.gpuState, BuildConfig.VERSION_CODE.toString())
     private val runtimeEnv by lazy { env(Launch.memory(context).totalMem) }
 
@@ -176,6 +177,7 @@ class Session(private val context: Application, private val dirs: Dirs) {
         check(!quitting && xvfb!!.isAlive) { "the display exited during startup" }
         exitCode = null
         phase("testing the GPU")
+        gpuLog.writeText("Not tried: the GPU failed before")
         val gpu = graphics.begin(::gpuWorks)
         check(!quitting)
         phase("launching game")
@@ -187,11 +189,12 @@ class Session(private val context: Application, private val dirs: Dirs) {
 
     /** Draws a test picture on the GPU in the game's own environment; its one-line verdict goes to gpu.log. */
     private fun gpuWorks(): Boolean {
-        val log = File(dirs.logs, "gpu.log")
-        log.delete()
-        if (!File(Graphics.DEVICE).exists() || !File(dirs.nativeLibs, Graphics.PROBE).canExecute()) return false
+        if (!File(Graphics.DEVICE).exists() || !File(dirs.nativeLibs, Graphics.PROBE).canExecute()) {
+            gpuLog.writeText("No Adreno GPU device or no driver")
+            return false
+        }
         for ((name, text) in Graphics.MANIFESTS) File(dirs.ee, name).writeText(text)
-        val probe = proot(false, "/ee", "${Graphics.MOUNT}/${Graphics.PROBE}", gpu = true).redirectErrorStream(true).redirectOutput(log).start()
+        val probe = proot(false, "/ee", "${Graphics.MOUNT}/${Graphics.PROBE}", gpu = true).redirectErrorStream(true).redirectOutput(gpuLog).start()
         val done = probe.waitFor(15, TimeUnit.SECONDS)
         if (!done) probe.destroyForcibly()
         return done && probe.exitValue() == 0
