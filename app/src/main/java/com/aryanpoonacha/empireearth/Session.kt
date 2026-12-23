@@ -106,7 +106,9 @@ class Session(private val context: Application, private val dirs: Dirs) {
     @Volatile private var ended = false
     private val gpuLog = File(dirs.logs, "gpu.log")
     private val graphics = Graphics(dirs)
-    private val runtimeEnv by lazy { env(Runtime.getRuntime().availableProcessors()) }
+    private val cores = Runtime.getRuntime().availableProcessors()
+    private val runtimeEnv by lazy { env(cores) }
+    @Volatile private var onGpu = false
 
     @Synchronized fun quit() {
         quitting = true
@@ -131,6 +133,7 @@ class Session(private val context: Application, private val dirs: Dirs) {
         if (attached) {
             ready = true
             graphics.ready()
+            if (!onGpu) spreadDrawing()
             dirs.launchDiag.delete()
         } else if (denied && !procDenied) phase("Android denied /proc access to the game cursor")
         procDenied = denied
@@ -189,13 +192,13 @@ class Session(private val context: Application, private val dirs: Dirs) {
         exitCode = null
         phase("testing the GPU")
         gpuLog.writeText("Not tried: no Adreno GPU, switched off, or it failed before")
-        val gpu = Graphics.available(dirs) && graphics.begin(::gpuWorks)
+        onGpu = Graphics.available(dirs) && graphics.begin(::gpuWorks)
         check(!quitting)
         phase("launching game")
         // Without a virtual desktop the game finds no usable display mode and crashes before the menu. The full path
         // keeps Wine from starting explorer through start.exe, which would stay in memory as long as the game.
         game = proot(false, "/ee/prefix/drive_c/Empire Earth", "/opt/ee/run-box64", "/opt/wine/bin/wine", "C:\\windows\\explorer.exe", "/desktop=EE,${WIDTH}x$HEIGHT",
-            "C:\\Empire Earth\\Empire Earth.exe", gpu = gpu)
+            "C:\\Empire Earth\\Empire Earth.exe", gpu = onGpu)
             .redirectErrorStream(true).redirectOutput(File(dirs.logs, "game.log")).start()
     }
 
@@ -277,11 +280,27 @@ class Session(private val context: Application, private val dirs: Dirs) {
      * SIGTERM. Without this the next start translates the game and Wine's Direct3D all over again.
      */
     private fun saveTranslations() {
-        val game = File("/proc").listFiles { f -> f.name.all(Char::isDigit) }?.firstOrNull(::runsGame) ?: return
+        val game = gameProcess() ?: return
         runCatching { Os.kill(game.name.toInt(), OsConstants.SIGQUIT) }
         val deadline = SystemClock.elapsedRealtime() + 5_000
         while (runsGame(game) && SystemClock.elapsedRealtime() < deadline) Thread.sleep(50)
     }
+
+    /**
+     * Our wineserver keeps the game on the fast cores (docs/HOW-IT-WORKS.md). llvmpipe's drawing threads inherit that,
+     * but they gain from every core.
+     */
+    private fun spreadDrawing() {
+        val all = java.lang.Long.toHexString((1L shl cores) - 1)
+        File(gameProcess() ?: return, "task").listFiles()?.forEach { thread ->
+            runCatching {
+                if (File(thread, "comm").readText().startsWith("llvmpipe-"))
+                    ProcessBuilder("/system/bin/taskset", "-p", all, thread.name).start().waitFor()
+            }
+        }
+    }
+
+    private fun gameProcess() = File("/proc").listFiles { f -> f.name.all(Char::isDigit) }?.firstOrNull(::runsGame)
 
     /** Only the game itself maps its program file; Wine's helpers just name it. A process that has ended maps nothing. */
     private fun runsGame(process: File) = runCatching {

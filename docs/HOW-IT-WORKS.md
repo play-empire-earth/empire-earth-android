@@ -57,10 +57,10 @@ Direct3D thread, then llvmpipe's threads. What keeps the chain short:
 
 | Choice | Why |
 |---|---|
-| `LP_NUM_THREADS` = every core | two threads (v1.0.2 on 4 GB phones) saved about 25 MiB and cost a third of the frame rate |
+| `LP_NUM_THREADS` = every core, set free by `Session.spreadDrawing` | two threads (v1.0.2 on 4 GB phones) saved about 25 MiB and cost a third of the frame rate |
 | Our `wineserver`: native arm64, all cores | Android parks idle big cores. Wine's server read the cores that were awake when it started and pinned every thread to them for the whole session |
 | Our `ddraw.dll` and `wined3d.dll` | the game's thread waited for the Direct3D thread about 40 000 times a second: after every blit, twice for every vertex buffer it read from system memory, and once per frame for its cursor image. Now it waits only when the data is really in use |
-| Four Windows services off, `explorer.exe` by its full path | the game needs neither the services nor the `start.exe` that Wine puts in between: 4 s faster to the menu and about 250 MiB less summed RSS on a Galaxy S9+ |
+| Four Windows services off, `explorer.exe` by its full path | the game needs neither the services nor the `start.exe` that Wine puts in between: about 250 MiB less summed RSS at the menu on a Galaxy S9+ |
 | Quit sends the game SIGQUIT first | Box64 then writes its translated code to `/ee/home/.cache/box64`, so the next start does not translate it again |
 
 The three files are Wine 11.0 with `tools/wine/ee.patch`, built by `tools/wine/build.sh`. The APK carries them in
