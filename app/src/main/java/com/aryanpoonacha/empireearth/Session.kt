@@ -156,6 +156,7 @@ class Session(private val context: Application, private val dirs: Dirs) {
         dirs.xSocket.delete(); File(dirs.tmp, ".X$DISPLAY-lock").delete(); dirs.framebuffer.delete()
         Campaigns.install(dirs.game, context.assets.open("campaigns.tsv").bufferedReader().use { it.readText() })
         musicOff()
+        servicesOff()
         File(dirs.rootfs, "etc/asound.conf").writeText(GameAudio.ASOUND)
         WINE_FILES.forEach(::installWineFile)
         audio.start()
@@ -174,8 +175,9 @@ class Session(private val context: Application, private val dirs: Dirs) {
         check(!quitting && xvfb!!.isAlive) { "the display exited during startup" }
         exitCode = null
         phase("launching game")
-        // Without a virtual desktop the game finds no usable display mode and crashes before the menu.
-        game = proot(false, "/ee/prefix/drive_c/Empire Earth", "/opt/ee/run-box64", "/opt/wine/bin/wine", "explorer", "/desktop=EE,${WIDTH}x$HEIGHT",
+        // Without a virtual desktop the game finds no usable display mode and crashes before the menu. The full path
+        // keeps Wine from starting explorer through start.exe, which would stay in memory as long as the game.
+        game = proot(false, "/ee/prefix/drive_c/Empire Earth", "/opt/ee/run-box64", "/opt/wine/bin/wine", "C:\\windows\\explorer.exe", "/desktop=EE,${WIDTH}x$HEIGHT",
             "C:\\Empire Earth\\Empire Earth.exe")
             .redirectErrorStream(true).redirectOutput(File(dirs.logs, "game.log")).start()
     }
@@ -208,15 +210,22 @@ class Session(private val context: Application, private val dirs: Dirs) {
      * (page fault in dmime performance_Release), so the game's own "Music Enabled" option stays off. The game
      * writes its options back on exit, so this runs before every start, while Wine is not running.
      */
-    private fun musicOff() {
-        val reg = File(dirs.prefix, "user.reg")
-        check(reg.isFile && reg.canRead() && reg.length() > 0) { "Missing or empty user.reg" }
+    private fun musicOff() = editRegistry("user.reg") {
+        it.replace("\"Music Enabled\"=dword:00000001", "\"Music Enabled\"=dword:00000000")
+    }
+
+    /** Wine starts these with every program; the game needs none of them. Each is a process or two of its own. */
+    private fun servicesOff() = editRegistry("system.reg", ::disableServices)
+
+    private fun editRegistry(name: String, edit: (String) -> String) {
+        val reg = File(dirs.prefix, name)
+        check(reg.isFile && reg.canRead() && reg.length() > 0) { "Missing or empty $name" }
         val text = reg.readText(Charsets.ISO_8859_1)
-        val fixed = text.replace("\"Music Enabled\"=dword:00000001", "\"Music Enabled\"=dword:00000000")
+        val fixed = edit(text)
         if (fixed != text) {
-            val tmp = File(dirs.prefix, "user.reg.new")
+            val tmp = File(dirs.prefix, "$name.new")
             tmp.writeText(fixed, Charsets.ISO_8859_1)
-            check(tmp.renameTo(reg)) { "Cannot update user.reg" }
+            check(tmp.renameTo(reg)) { "Cannot update $name" }
         }
     }
 
@@ -256,3 +265,8 @@ class Session(private val context: Application, private val dirs: Dirs) {
         }
     }
 }
+
+private val UNUSED_SERVICE = Regex("""(\\\\Services\\\\(?:Eventlog|PlugPlay|NDIS|nsiproxy)\][^\[]*?"Start"=dword:)0000000[0-3]""")
+
+/** Sets the start type of the services in system.reg that a game does not need to 4, "disabled". */
+internal fun disableServices(registry: String) = UNUSED_SERVICE.replace(registry, "$1" + "00000004")

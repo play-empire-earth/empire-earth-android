@@ -44,4 +44,14 @@ class LaunchTest {
         assertEquals("2", env["MALLOC_ARENA_MAX"])
         assertEquals("8", env["LP_NUM_THREADS"])
     }
+
+    @Test fun disablesOnlyTheServicesTheGameDoesNotNeed() {
+        fun service(name: String, start: Int) = "[System\\\\ControlSet001\\\\Services\\\\$name] 1793914335\n" +
+            "\"ErrorControl\"=dword:00000001\n\"ImagePath\"=str(2):\"C:\\\\x.exe\"\n\"Start\"=dword:0000000$start\n\n"
+        val key = "[System\\\\ControlSet001\\\\Services\\\\Eventlog\\\\Application] 1\n\"Start\"=dword:00000002\n\n"
+        val before = service("MountMgr", 0) + service("Eventlog", 2) + key + service("PlugPlay", 2) + service("RpcSs", 3)
+        val after = service("MountMgr", 0) + service("Eventlog", 4) + key + service("PlugPlay", 4) + service("RpcSs", 3)
+        assertEquals(after, disableServices(before))
+        assertEquals(after, disableServices(after))
+    }
 }
