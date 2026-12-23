@@ -9,10 +9,13 @@ internal class ScreenChanges(socketPath: String, private val changed: () -> Unit
 
     private val thread = Thread({
         while (!closed) {
-            try { x.connect(); if (!closed) x.watchScreen(changed) } catch (_: IOException) { }
-            x.close()
-            try { Thread.sleep(500) } catch (_: InterruptedException) { }      // the display is still starting, or gone
+            try {
+                try { x.connect(); if (!closed) x.watchScreen(changed) } catch (_: IOException) { }
+                x.close()
+                Thread.sleep(500)                      // the display is still starting, or gone
+            } catch (_: InterruptedException) { }      // close() can interrupt any wait, in watchScreen too
         }
+        x.close()
     }, "ee-screen").apply { start() }
 
     fun close() { closed = true; x.close(); thread.interrupt() }
