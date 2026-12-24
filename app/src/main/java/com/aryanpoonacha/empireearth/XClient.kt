@@ -62,7 +62,7 @@ class XClient(private val socketPath: String) {
         val padded = (name.length + 3) / 4 * 4
         output.write(le(8 + padded).put(98).put(0).putShort((2 + padded / 4).toShort()).putShort(name.length.toShort()).putShort(0)
             .put(name.toByteArray()).array())
-        val reply = read(32)
+        val reply = reply()
         if (reply[8].toInt() == 0) throw IOException("the display has no $name")
         return (reply[9].toInt() and 0xff) to (reply[10].toInt() and 0xff)
     }
@@ -75,7 +75,7 @@ class XClient(private val socketPath: String) {
     fun watchScreen(changed: () -> Unit) {
         val (damage, event) = extension("DAMAGE")
         output.write(le(12).put(damage.toByte()).put(0).putShort(3).putInt(1).putInt(1).array())            // QueryVersion
-        read(32)
+        reply()
         output.write(le(16).put(damage.toByte()).put(1).putShort(4).putInt(resourceBase).putInt(root)
             .put(3).put(ByteArray(3)).array())                                                              // Create, NonEmpty
         socket?.soTimeout = 0
@@ -107,7 +107,7 @@ class XClient(private val socketPath: String) {
     }
 
     /** Round trip (GetInputFocus), so everything sent so far has been processed. */
-    fun sync() { output.write(SYNC); read(32) }
+    fun sync() { output.write(SYNC); reply() }
 
     /** Size of the game's window inside the Wine desktop, else the desktop's or the screen's. */
     fun gameSize(): Pair<Int, Int> {
@@ -138,10 +138,18 @@ class XClient(private val socketPath: String) {
     /** A one-window request; null on an X error (the window went away). */
     private fun ask(opcode: Int, window: Int): ByteArray? {
         output.write(le(8).put(opcode.toByte()).put(0).putShort(2).putInt(window).array())
-        val r = read(32)
+        val r = reply()
         if (r[0].toInt() != 1) return null
         val extra = ByteBuffer.wrap(r, 4, 4).order(ByteOrder.LITTLE_ENDIAN).int
         return if (extra == 0) r else r + read(extra * 4)
+    }
+
+    /**
+     * The next reply (1) or error (0). The server also sends events nobody asked for: the first key press of a session
+     * brings two MappingNotify. Taken for replies, they gave the wrong window size, and the game was drawn too small.
+     */
+    private fun reply(): ByteArray {
+        while (true) { val r = read(32); if (r[0].toInt() and 0x7f <= 1) return r }
     }
 
     private fun read(n: Int): ByteArray {
