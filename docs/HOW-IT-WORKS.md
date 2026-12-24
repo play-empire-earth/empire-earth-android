@@ -24,7 +24,7 @@ Verified on Galaxy S9+ (Snapdragon 845, Android 10) and Galaxy S10e (Snapdragon 
 | Tap | left click exactly under the finger |
 | Touch and hold | right click there (move, gather, attack, rally point) |
 | Drag | left-button drag (box select) |
-| Two-finger drag | pan the map (the game's middle-button grab scroll) |
+| Two-finger drag | pan the map: `GameCursor.pan` writes the camera position; the game's own middle-button grab scroll, which moves in jumps, is the fallback |
 | Pinch | zoom (mouse wheel) |
 | Quick two-finger tap | right click |
 | Side keys | Menu (F10; hold to quit the game), keyboard, Enter, zoom +/−, H (Capitol) |

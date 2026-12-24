@@ -103,8 +103,9 @@ class GameInput(socketPath: String) {
         if (wait > 0) SystemClock.sleep(wait)
     }
 
-    /** The game scrolls the map while the middle button is held and the mouse moves (its "grab scroll"). */
+    /** Moves the camera itself, else uses the game's "grab scroll": the map follows the mouse while the middle button is held. */
     private fun pan(dx: Float, dy: Float) {
+        if (!panning && cursor.pan(dx, dy, gameWidth)) return
         if (!panning) {
             panRestX = lastX; panRestY = lastY; panX = 0f; panY = 0f
             recentre(); x.button(2, true); x.sync(); panning = true
