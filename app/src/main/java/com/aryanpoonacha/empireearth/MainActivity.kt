@@ -212,7 +212,7 @@ class MainActivity : Activity() {
             "• Touch and hold: command — move, gather, attack\n" +
             "• Drag: box-select units\n" +
             "• Two fingers: drag to move the map, pinch to zoom\n" +
-            "• Back or Menu: the game menu; hold Menu to quit; ⌨ opens the keyboard\n" +
+            "• Menu: the game menu; hold it to quit; ⌨ opens the keyboard\n" +
             "Single player only: the game's Multiplayer screen can freeze here."
         const val ABOUT = "Empire Earth for Android runs the original Empire Earth (2001) on your phone: Box64 runs " +
             "Wine on an Ubuntu arm64 userland under proot, with Mesa drawing on the GPU (Adreno) or the CPU.\n\n" +

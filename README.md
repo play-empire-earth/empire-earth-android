@@ -41,7 +41,7 @@ The [latest release](https://github.com/play-empire-earth/empire-earth-android/r
 | Drag | box select |
 | Two-finger drag | pan the map |
 | Pinch | zoom |
-| Side keys | Menu (Esc; hold to quit), keyboard, Enter, zoom, H (Capitol) |
+| Side keys | Menu (F10; hold to quit), keyboard, Enter, zoom, H (Capitol) |
 | Back | Esc |
 
 ## What is in this repository

@@ -27,7 +27,7 @@ Verified on Galaxy S9+ (Snapdragon 845, Android 10) and Galaxy S10e (Snapdragon 
 | Two-finger drag | pan the map (the game's middle-button grab scroll) |
 | Pinch | zoom (mouse wheel) |
 | Quick two-finger tap | right click |
-| Side keys | Menu (Esc; hold to quit the game), keyboard, Enter, zoom +/−, H (Capitol) |
+| Side keys | Menu (F10; hold to quit the game), keyboard, Enter, zoom +/−, H (Capitol) |
 | Back | Esc |
 
 The game reads a relative DirectInput mouse and draws its own cursor, so X pointer positions mean nothing to it.
