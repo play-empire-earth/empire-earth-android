@@ -32,18 +32,18 @@ class GesturesTest {
 
     @Test fun twoFingerDragPansAndEnds() {
         g.down(0, 100f, 100f, 0); g.down(1, 200f, 100f, 10)
-        g.move(0, 130f, 100f, 50); g.move(1, 230f, 100f, 50)
+        g.move(0, 130f, 100f, 50); g.move(1, 230f, 100f, 50); g.moved()
         g.up(0, 130f, 100f, 400); g.up(1, 230f, 100f, 410)
         assertEquals(Action.Point(100f, 100f), actions.first())
         val pans = actions.filterIsInstance<Action.Pan>()
         assertEquals(30f, pans.sumOf { it.dx.toDouble() }.toFloat(), 0.01f)
         assertEquals(Action.PanEnd, actions.last())
-        assertEquals(0, actions.count { it is Action.Click })
+        assertEquals(0, actions.count { it is Action.Click || it is Action.Zoom })
     }
 
     @Test fun pinchOutZoomsIn() {
         g.down(0, 100f, 100f, 0); g.down(1, 120f, 100f, 10)
-        g.move(1, 160f, 100f, 60); g.move(0, 60f, 100f, 60)
+        g.move(1, 160f, 100f, 60); g.move(0, 60f, 100f, 60); g.moved()
         g.up(0, 60f, 100f, 400); g.up(1, 160f, 100f, 400)
         val zoom = actions.filterIsInstance<Action.Zoom>().sumOf { it.steps }
         assert(zoom > 0) { "zoom $zoom" }

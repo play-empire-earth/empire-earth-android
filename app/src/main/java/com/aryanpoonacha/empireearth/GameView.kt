@@ -66,7 +66,10 @@ open class GameView(context: Context, private val framebuffer: File, private val
                 gestures.down(e.getPointerId(i), gx(i), gy(i), t)
                 removeCallbacks(holdCheck); postDelayed(holdCheck, Gestures.HOLD_MS)
             }
-            MotionEvent.ACTION_MOVE -> for (k in 0 until e.pointerCount) gestures.move(e.getPointerId(k), gx(k), gy(k), t)
+            MotionEvent.ACTION_MOVE -> {
+                for (k in 0 until e.pointerCount) gestures.move(e.getPointerId(k), gx(k), gy(k), t)
+                gestures.moved()
+            }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> gestures.up(e.getPointerId(i), gx(i), gy(i), t)
             MotionEvent.ACTION_CANCEL -> gestures.cancel()
         }

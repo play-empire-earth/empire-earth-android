@@ -82,14 +82,14 @@ class XClient(private val socketPath: String) {
         val rearm = le(16).put(damage.toByte()).put(3).putShort(4).putInt(resourceBase).putInt(0).putInt(0).array()  // Subtract
         changed()                                       // whatever was drawn before this watch began
         while (true) {
-            while (read(32)[0].toInt() and 0x7f != event) { }
+            while (true) when (read(32)[0].toInt() and 0x7f) { event -> break; 0 -> throw IOException("X refused to watch the screen") }
             var waits = 0
             do {
                 output.write(rearm)
                 Thread.sleep(SETTLE_MS)
                 output.write(SYNC)                          // its reply comes after every notification so far
                 var drawn = false
-                while (true) when (read(32)[0].toInt() and 0x7f) { event -> drawn = true; 1 -> break }
+                while (true) when (read(32)[0].toInt() and 0x7f) { event -> drawn = true; 1 -> break; 0 -> throw IOException("X refused to watch the screen") }
                 if (!drawn || ++waits % 3 == 0) changed()
             } while (drawn)
         }
@@ -107,7 +107,7 @@ class XClient(private val socketPath: String) {
     }
 
     /** Round trip (GetInputFocus), so everything sent so far has been processed. */
-    fun sync() { output.write(SYNC); reply() }
+    fun sync() { output.write(SYNC); if (reply()[0].toInt() != 1) throw IOException("X refused a request") }
 
     /** Size of the game's window inside the Wine desktop, else the desktop's or the screen's. */
     fun gameSize(): Pair<Int, Int> {

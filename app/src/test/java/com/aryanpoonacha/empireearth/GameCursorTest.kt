@@ -24,5 +24,6 @@ class GameCursorTest {
 
     @Test fun numbersThatAreNotAMatchsCameraChangeNothing() {
         assertNull(move(54f, 25f, 1f, 1f, size = 0f)); assertNull(move(-1f, 25f, 1f, 1f)); assertNull(move(54f, 25f, 1f, 1f, zoom = Float.NaN))
+        assertNull(GameCursor.moveCamera(54f, 25f, Float.NaN, r, -.574f, 1f, 116f, 1f, 1f))
     }
 }

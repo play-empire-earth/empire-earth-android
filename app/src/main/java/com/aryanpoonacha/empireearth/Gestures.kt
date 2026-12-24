@@ -65,10 +65,12 @@ class Gestures(private val slop: Float, private val emit: (Action) -> Unit, priv
                 emit(Action.Press(1, true)); emit(Action.Point(x, y))
             }
             State.DRAGGING -> emit(Action.Point(x, y))
-            State.TWO -> two()
             else -> {}
         }
     }
+
+    /** Call after [move] was called for every finger of one touch event: two fingers only make sense together. */
+    fun moved() { if (state == State.TWO) two() }
 
     fun up(id: Int, x: Float, y: Float, t: Long) {
         points[id]?.let { it[0] = x; it[1] = y }
