@@ -89,6 +89,16 @@ class Session(private val context: Application, private val dirs: Dirs) {
         // Drawing is the slowest part of a frame, so llvmpipe gets every core; its own count misses parked ones.
         internal fun env(cores: Int) = BASE_ENV + ("LP_NUM_THREADS" to "$cores")
 
+        /**
+         * The cores for everything but drawing: those faster than the slowest, because the game's threads hand
+         * work to each other all the time and that is slow on the slow ones. All of them where they are alike.
+         */
+        internal fun fastCores(speeds: List<Int?>): Long {
+            val slowest = speeds.minOf { it ?: 0 }
+            val fast = speeds.indices.filter { slowest > 0 && speeds[it]!! > slowest }
+            return fast.ifEmpty { speeds.indices.toList() }.fold(0L) { mask, core -> mask or (1L shl core) }
+        }
+
         /** Our builds of three Wine files (tools/wine), kept in the APK so that a fix needs no new runtime pack. */
         private val WINE_FILES = listOf("bin/wineserver", "lib/wine/i386-windows/ddraw.dll", "lib/wine/i386-windows/wined3d.dll")
             .map { "opt/wine/$it" }
@@ -107,7 +117,10 @@ class Session(private val context: Application, private val dirs: Dirs) {
     private val gpuLog = File(dirs.logs, "gpu.log")
     private val graphics = Graphics(dirs)
     private val cores = Runtime.getRuntime().availableProcessors()
-    private val runtimeEnv by lazy { env(cores) }
+    private val fastCores = java.lang.Long.toHexString(fastCores(List(cores) {
+        runCatching { File("/sys/devices/system/cpu/cpu$it/cpufreq/cpuinfo_max_freq").readText().trim().toInt() }.getOrNull()
+    }))
+    private val runtimeEnv by lazy { env(cores) + ("EE_CORES" to fastCores) }
     @Volatile private var onGpu = false
 
     @Synchronized fun quit() {
@@ -140,7 +153,9 @@ class Session(private val context: Application, private val dirs: Dirs) {
     }
 
     private fun proot(fakeRoot: Boolean, workdir: String, vararg command: String, gpu: Boolean = false): ProcessBuilder {
-        val args = mutableListOf(File(dirs.nativeLibs, "libproot.so").path, "--kill-on-exit")
+        // While the app is in the background Android may allow it slow cores only; then this fails and the start goes on.
+        val args = mutableListOf("/system/bin/sh", "-c", "/system/bin/taskset -p $fastCores \$\$ >/dev/null 2>&1; exec \"\$@\"", "sh",
+            File(dirs.nativeLibs, "libproot.so").path, "--kill-on-exit")
         if (fakeRoot) args += "-0"
         args += listOf("-r", dirs.rootfs.path, "-b", "/dev", "-b", "/proc", "-b", "/sys",
             "-b", "${dirs.ee.path}:/ee", "-b", "${dirs.tmp.path}:/tmp")
@@ -287,8 +302,8 @@ class Session(private val context: Application, private val dirs: Dirs) {
     }
 
     /**
-     * Our wineserver keeps the game on the fast cores (docs/HOW-IT-WORKS.md). llvmpipe's drawing threads inherit that,
-     * but they gain from every core.
+     * Our wineserver keeps the game on [fastCores] (docs/HOW-IT-WORKS.md). llvmpipe's drawing threads inherit that, but
+     * they gain from every core.
      */
     private fun spreadDrawing() {
         val all = java.lang.Long.toHexString((1L shl cores) - 1)

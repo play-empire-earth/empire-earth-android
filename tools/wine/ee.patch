@@ -163,11 +163,11 @@
                  if (CPU_ISSET( i, &set )) mask |= (affinity_t)1 << i;
      }
  #endif
-+    /* EE: Android parks idle big cores, and a parked core is missing from sched_getaffinity. Every thread is
-+     * pinned to this mask, so start from all configured cores. */
++    /* EE: every thread is pinned to this mask. The app names the cores, because Android parks idle ones and a parked
++     * core is missing from sched_getaffinity. */
 +    {
-+        long i, count = sysconf( _SC_NPROCESSORS_CONF );
-+        for (i = 0; i < count && i < 8 * sizeof(mask); i++) mask |= (affinity_t)1 << i;
++        const char *cores = getenv( "EE_CORES" );
++        if (cores) mask = strtoull( cores, NULL, 16 );
 +    }
      if (!mask) mask = ~(affinity_t)0;
      return mask;

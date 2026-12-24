@@ -94,6 +94,13 @@ class LaunchTest {
         assertEquals("8", env["LP_NUM_THREADS"])
     }
 
+    @Test fun picksTheCoresFasterThanTheSlowest() {
+        assertEquals(0xf0L, Session.fastCores(List(4) { 1766400 } + List(4) { 2803200 }))
+        assertEquals(0xf0L, Session.fastCores(List(4) { 1785600 } + List(3) { 2419200 } + 2841600))
+        assertEquals(0xffL, Session.fastCores(List(8) { 2000000 }))
+        assertEquals(0xffL, Session.fastCores(List(7) { 1766400 } + null))
+    }
+
     @Test fun disablesOnlyTheServicesTheGameDoesNotNeed() {
         fun service(name: String, start: Int) = "[System\\\\ControlSet001\\\\Services\\\\$name] 1793914335\n" +
             "\"ErrorControl\"=dword:00000001\n\"ImagePath\"=str(2):\"C:\\\\x.exe\"\n\"Start\"=dword:0000000$start\n\n"
