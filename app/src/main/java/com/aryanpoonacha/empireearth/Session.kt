@@ -91,12 +91,13 @@ class Session(private val context: Application, private val dirs: Dirs) {
 
         /**
          * The cores for everything but drawing: those faster than the slowest, because the game's threads hand
-         * work to each other all the time and that is slow on the slow ones. All of them where they are alike.
+         * work to each other all the time and that is slow on the slow ones. All of them where fewer than four are
+         * faster: with the game on two fast cores a match took almost twice as long to load.
          */
         internal fun fastCores(speeds: List<Int?>): Long {
             val slowest = speeds.minOf { it ?: 0 }
             val fast = speeds.indices.filter { slowest > 0 && speeds[it]!! > slowest }
-            return fast.ifEmpty { speeds.indices.toList() }.fold(0L) { mask, core -> mask or (1L shl core) }
+            return (if (fast.size >= 4) fast else speeds.indices.toList()).fold(0L) { mask, core -> mask or (1L shl core) }
         }
 
         /** Our builds of three Wine files (tools/wine), kept in the APK so that a fix needs no new runtime pack. */

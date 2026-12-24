@@ -94,9 +94,10 @@ class LaunchTest {
         assertEquals("8", env["LP_NUM_THREADS"])
     }
 
-    @Test fun picksTheCoresFasterThanTheSlowest() {
+    @Test fun picksTheFasterCoresWhereThereAreFour() {
         assertEquals(0xf0L, Session.fastCores(List(4) { 1766400 } + List(4) { 2803200 }))
         assertEquals(0xf0L, Session.fastCores(List(4) { 1785600 } + List(3) { 2419200 } + 2841600))
+        assertEquals(0xffL, Session.fastCores(List(6) { 1804800 } + List(2) { 2208000 }))
         assertEquals(0xffL, Session.fastCores(List(8) { 2000000 }))
         assertEquals(0xffL, Session.fastCores(List(7) { 1766400 } + null))
     }
