@@ -62,7 +62,7 @@ class GameActivity : Activity() {
         root.addView(view)
         root.addView(loading)
         root.addView(column(Gravity.START, listOf(
-            key("Menu", "Esc: the game menu. Hold to quit the game", onHold = ::confirmQuit) { input.tap(KEY_ESCAPE) },
+            key("Menu", "F10: the game menu. Hold to quit the game", onHold = ::confirmQuit) { input.tap(KEY_F10) },
             key("⌨", "Keyboard") { toggleKeyboard() },
             key("Enter", "Enter") { input.tap(KEY_ENTER) },
         )))
@@ -192,7 +192,7 @@ class GameActivity : Activity() {
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
     /** The game view doubles as a text field for the soft keyboard: typed text becomes X key presses. */
-    private inner class KeyboardGameView(context: Context) : GameView(context, dirs.framebuffer, input) {
+    private inner class KeyboardGameView(context: Context) : GameView(context, dirs.framebuffer, input, dirs.xSocket.path) {
         override fun onCheckIsTextEditor() = true
         override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection {
             outAttrs.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
@@ -232,6 +232,6 @@ class GameActivity : Activity() {
     }
 
     companion object {
-        const val KEY_ESCAPE = 9; const val KEY_ENTER = 36; const val KEY_BACKSPACE = 22; const val KEY_H = 43
+        const val KEY_ESCAPE = 9; const val KEY_F10 = 76; const val KEY_ENTER = 36; const val KEY_BACKSPACE = 22; const val KEY_H = 43
     }
 }

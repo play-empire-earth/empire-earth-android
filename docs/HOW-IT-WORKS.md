@@ -3,9 +3,9 @@
 The app runs the original `Empire Earth.exe` on a phone with direct touch controls.
 Verified on Galaxy S9+ (Snapdragon 845, Android 10) and Galaxy S10e (Snapdragon 855, Android 12), and v1.0 on Pixel 9a (Tensor G4, 8 GB, Android 16). Download page: https://ee-android.pages.dev.
 
-    APK (Kotlin, 3 MB) ─ proot (from the APK's native libraries)
-                         └ Ubuntu arm64 rootfs ─ Xvfb + Mesa llvmpipe ─ Box64 ─ Wine 11 (new WoW64) ─ Empire Earth.exe
-    framebuffer file (Xvfb -fbdir) → GameView (OpenGL ES texture, 4:3 letterbox)
+    APK (Kotlin, 11 MB) ─ proot (from the APK's native libraries)
+                         └ Ubuntu arm64 rootfs ─ Xvfb + Mesa (GPU or CPU) ─ Box64 ─ Wine 11 (new WoW64) ─ Empire Earth.exe
+    framebuffer file (Xvfb -fbdir) + X DAMAGE events → GameView (OpenGL ES texture, 4:3 letterbox)
     touch → Gestures → GameInput: cursor written into the game's memory, buttons and keys through XTEST
     Wine → ALSA → FIFO (/tmp/snd) → GameAudio → AudioTrack
 
@@ -24,10 +24,10 @@ Verified on Galaxy S9+ (Snapdragon 845, Android 10) and Galaxy S10e (Snapdragon 
 | Tap | left click exactly under the finger |
 | Touch and hold | right click there (move, gather, attack, rally point) |
 | Drag | left-button drag (box select) |
-| Two-finger drag | pan the map (the game's middle-button grab scroll) |
+| Two-finger drag | pan the map: `GameCursor.pan` writes the camera position; the game's own middle-button grab scroll, which moves in jumps, is the fallback |
 | Pinch | zoom (mouse wheel) |
 | Quick two-finger tap | right click |
-| Side keys | Menu (Esc; hold to quit the game), keyboard, Enter, zoom +/−, H (Capitol) |
+| Side keys | Menu (F10; hold to quit the game), keyboard, Enter, zoom +/−, H (Capitol) |
 | Back | Esc |
 
 The game reads a relative DirectInput mouse and draws its own cursor, so X pointer positions mean nothing to it.
@@ -48,7 +48,58 @@ Each fails without a useful error. `Session.kt` and the packs apply all of them.
 | The game's `Music Enabled` option 0 (reset before every start) | Wine `dmime` page fault 7–9 minutes into a match under Box64 |
 | `redist/` (Miles sound providers) kept in the game folder | page fault in `Miles Sound System Mixer.dll` about 2 minutes in |
 
-`FASTROUND`, `FASTNAN` and `X87_NO80BITS` stay off as the fidelity baseline requires. `Session.kt` pins `MALLOC_ARENA_MAX=2` everywhere and adds `LP_NUM_THREADS=2` on devices with at most 4.5 GiB RAM (measured on Galaxy S9+ Android 10: lowers in-match total RSS by ~30 MiB with `MALLOC_ARENA_MAX=2` alone and ~54 MiB to 1.21 GiB with both), and `Launch.kt` saves startup failures and log tails for a one-shot report if initialization is interrupted.
+`FASTROUND`, `FASTNAN` and `X87_NO80BITS` stay off as the fidelity baseline requires. `Session.kt` pins `MALLOC_ARENA_MAX=2` (about 30 MiB less RSS on a Galaxy S9+), and `Launch.kt` saves startup failures and log tails for a one-shot report if initialization is interrupted.
+
+## Speed
+
+llvmpipe draws every pixel on the CPU, so drawing decides the frame rate. A frame is a chain: the game's thread, Wine's
+Direct3D thread, then llvmpipe's threads. What keeps the chain short:
+
+| Choice | Why |
+|---|---|
+| `LP_NUM_THREADS` = every core, set free by `Session.spreadDrawing` | two threads (v1.0.2 on 4 GB phones) saved about 25 MiB and cost a third of the frame rate |
+| Everything but drawing on the fast cores (`Session.fastCores`, `EE_CORES` for our native arm64 `wineserver`) | on the slow cores the many short hand-offs between threads are slow. Wine's own server pins every thread to the cores awake when it starts, and Android parks idle ones, so the app names them. Phones with fewer than four faster cores use all: on two (imitated on a Galaxy S9+) a match took 80 s to load instead of 45 |
+| Our `ddraw.dll` and `wined3d.dll` | the game's thread waited for the Direct3D thread about 40 000 times a second: after every blit, twice for every vertex buffer it read from system memory, and once per frame for its cursor image. Now it waits only when the data is really in use |
+| Four Windows services off, `explorer.exe` by its full path | the game needs neither the services nor the `start.exe` that Wine puts in between: about 250 MiB less summed RSS at the menu on a Galaxy S9+ |
+| Quit sends the game SIGQUIT first | Box64 then writes its translated code to `/ee/home/.cache/box64`, so the next start does not translate it again |
+
+The three files are Wine 11.0 with `tools/wine/ee.patch`, built by `tools/wine/build.sh`. The APK carries them in
+`assets/rootfs` and `Session` puts them into the runtime, so a fix needs no new runtime pack.
+
+Measure real frames, not the view's: count `eglSwapBuffers` calls in the game (Wine 11 presents through EGL), and find
+waits with `WINEDEBUG=+d3d_perf`. Tried on a Galaxy S9+ without success: a Box64 build from December 2026,
+`BOX64_DYNAREC_BIGBLOCK=3`, Mesa 25.2, sleeping instead of yielding while the game waits for Direct3D (half the frame rate), the
+game's "Direct3D Hardware TnL" renderer (28 % slower), 32-bit colour (no faster, 60 MiB more), `csmt=0` (crashes).
+
+## Graphics
+
+The game draws with Direct3D 7, which Wine's wined3d turns into OpenGL. Two Mesa drivers can carry that out:
+
+- **GPU**: zink (OpenGL on Vulkan) on Turnip (Vulkan on Adreno), talking to Qualcomm's `/dev/kgsl-3d0`, which Android
+  lets every app open. The APK carries this driver ([tools/gpu](../tools/gpu)); `Session` binds the APK's native
+  library folder into the rootfs at `/opt/ee/gpu`.
+- **CPU**: llvmpipe from the runtime pack. It works on every phone.
+
+`Graphics.kt` picks one at every start. Before the game, `libgpu-probe.so` opens a window as Wine does, draws eight
+textured, blended and depth-tested frames, and compares pixels in the back buffer and on the X screen (about a second).
+Anything but the right picture within 15 seconds (an older Adreno, a driver bug) means the CPU for this start. Phones without
+an Adreno GPU (Mali, PowerVR) skip the test and always use the CPU.
+
+If a start on the GPU fails the test, crashes (Wine's log tells; its exit code is 0 either way) or never reaches the menu, the
+next start uses the CPU; the one after tries the GPU again, and a second failure keeps the CPU until the app is updated.
+Quitting while the game loads counts for neither side. No test sees a picture that is wrong or freezes later, so the first
+screen has a switch between the two. The probe's verdict is in `gpu.log` and in the failure report.
+
+Settings the GPU path depends on:
+
+| Setting | Without it |
+|---|---|
+| `LIBGL_KOPPER_DRI2=1` and `MESA_VK_WSI_DEBUG=sw` | frames are drawn but never reach the window (Xvfb has no DRI3); `noshm` is a precaution, since Android has no System V shared memory |
+| `zink-fence-overflow.patch` | wined3d's "infinite" fence waits expire at once and the game stalls at its first screen |
+| the game's plain `Direct3D` renderer | its `Direct3D Hardware TnL` renderer draws correctly but runs three times slower |
+
+Mesa 26.3.3's Turnip knows Adreno 6xx, 7xx and 8xx. Adreno 5xx and older use the CPU. The picture is copied from
+the GPU to Xvfb and uploaded again by `GameView`; `ScreenChanges` triggers that upload once per new picture.
 
 ## Sound
 

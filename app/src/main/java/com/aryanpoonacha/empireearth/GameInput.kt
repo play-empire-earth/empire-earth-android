@@ -26,6 +26,7 @@ class GameInput(socketPath: String) {
 
     @Volatile var gameWidth = Session.WIDTH; private set
     @Volatile var gameHeight = Session.HEIGHT; private set
+    @Volatile var onResize: () -> Unit = {}
     /** True once the game's cursor is found: the game is up and touch lands exactly. */
     @Volatile var ready = false; private set
     val procDenied get() = cursor.procDenied
@@ -35,6 +36,7 @@ class GameInput(socketPath: String) {
     private var panning = false
     private var panRestX = 0f; private var panRestY = 0f
     private var panX = 0f; private var panY = 0f
+    private var waitingX = 0f; private var waitingY = 0f        // finger motion the camera could not take yet
     private var pointerX = 0; private var pointerY = 0
     private var nextAttach = 0L
 
@@ -50,7 +52,7 @@ class GameInput(socketPath: String) {
         safely {
             connected()
             val (w, h) = x.gameSize()
-            gameWidth = w; gameHeight = h
+            if (w != gameWidth || h != gameHeight) { gameWidth = w; gameHeight = h; onResize() }
             val now = SystemClock.uptimeMillis()
             if (!cursor.attached && now >= nextAttach) { nextAttach = now + 2000; cursor.attach() }
             ready = cursor.attached && cursor.get() != null
@@ -81,9 +83,12 @@ class GameInput(socketPath: String) {
                 x.button(b, true); x.button(b, false); x.sync(); SystemClock.sleep(40)
             }
             is Action.Pan -> pan(a.dx, a.dy)
-            Action.PanEnd -> if (panning) {
-                x.button(2, false); x.sync(); panning = false
-                point(panRestX, panRestY)                   // the grab also moved the cursor; put it back
+            Action.PanEnd -> {
+                waitingX = 0f; waitingY = 0f
+                if (panning) {
+                    x.button(2, false); x.sync(); panning = false
+                    point(panRestX, panRestY)               // the grab also moved the cursor; put it back
+                }
             }
         }
     }
@@ -102,8 +107,15 @@ class GameInput(socketPath: String) {
         if (wait > 0) SystemClock.sleep(wait)
     }
 
-    /** The game scrolls the map while the middle button is held and the mouse moves (its "grab scroll"). */
-    private fun pan(dx: Float, dy: Float) {
+    /** Moves the camera itself, else uses the game's "grab scroll": the map follows the mouse while the middle button is held. */
+    private fun pan(fingerX: Float, fingerY: Float) {
+        val dx = fingerX + waitingX; val dy = fingerY + waitingY
+        waitingX = 0f; waitingY = 0f
+        if (!panning) when (cursor.pan(dx, dy, gameWidth)) {
+            GameCursor.Pan.MOVED -> return
+            GameCursor.Pan.LATER -> { waitingX = dx; waitingY = dy; return }
+            GameCursor.Pan.NO -> {}
+        }
         if (!panning) {
             panRestX = lastX; panRestY = lastY; panX = 0f; panY = 0f
             recentre(); x.button(2, true); x.sync(); panning = true

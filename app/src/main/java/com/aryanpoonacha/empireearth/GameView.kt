@@ -18,10 +18,12 @@ import javax.microedition.khronos.opengles.GL10
 
 /**
  * Shows the game: Xvfb keeps its screen in an XWD file (`-fbdir`), which is read here and uploaded as a texture
- * about 30 times a second, cropped to the game's window and letterboxed at 4:3. Touch goes to [Gestures].
+ * whenever [ScreenChanges] reports a new picture (at most once per display refresh), cropped to the game's window and
+ * letterboxed at 4:3. Touch goes to [Gestures].
  */
 @SuppressLint("ViewConstructor")
-open class GameView(context: Context, private val framebuffer: File, private val input: GameInput) : GLSurfaceView(context) {
+open class GameView(context: Context, private val framebuffer: File, private val input: GameInput, private val xSocket: String) :
+    GLSurfaceView(context) {
     private val renderer = Renderer()
     private val gestures = Gestures(slop = 14f * resources.displayMetrics.density / 1.8f, emit = input::post,
         haptic = { performHapticFeedback(HapticFeedbackConstants.LONG_PRESS) })
@@ -29,37 +31,29 @@ open class GameView(context: Context, private val framebuffer: File, private val
     // Where the game is drawn inside this view, in view pixels.
     @Volatile private var left = 0f; @Volatile private var top = 0f; @Volatile private var scale = 1f
 
-    private val ticker = object : Runnable {
-        override fun run() {
-            requestRender()
-            gestures.tick(SystemClock.uptimeMillis())
-            postDelayed(this, 33)
-        }
-    }
+    private val holdCheck = Runnable { gestures.tick(SystemClock.uptimeMillis()) }
+    private var changes: ScreenChanges? = null
 
     init {
         setEGLContextClientVersion(2)
         setRenderer(renderer)
         renderMode = RENDERMODE_WHEN_DIRTY
+        input.onResize = ::requestRender
         isFocusable = true; isFocusableInTouchMode = true
     }
 
-    private var resumed = false
-
     override fun onResume() {
         super.onResume()
-        resumed = true
-        if (isAttachedToWindow) { removeCallbacks(ticker); post(ticker) }
+        if (changes == null) changes = ScreenChanges(xSocket, ::requestRender)
     }
 
     override fun onPause() {
-        resumed = false
-        removeCallbacks(ticker); gestures.cancel()
+        changes?.close(); changes = null
+        removeCallbacks(holdCheck); gestures.cancel()
         super.onPause(); renderer.close()
     }
 
-    override fun onAttachedToWindow() { super.onAttachedToWindow(); if (resumed) post(ticker) }
-    override fun onDetachedFromWindow() { removeCallbacks(ticker); gestures.cancel(); super.onDetachedFromWindow(); renderer.close() }
+    override fun onDetachedFromWindow() { removeCallbacks(holdCheck); gestures.cancel(); super.onDetachedFromWindow(); renderer.close() }
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
@@ -68,8 +62,14 @@ open class GameView(context: Context, private val framebuffer: File, private val
         fun gy(k: Int) = (e.getY(k) - top) / scale
         val t = SystemClock.uptimeMillis()
         when (e.actionMasked) {
-            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> gestures.down(e.getPointerId(i), gx(i), gy(i), t)
-            MotionEvent.ACTION_MOVE -> for (k in 0 until e.pointerCount) gestures.move(e.getPointerId(k), gx(k), gy(k), t)
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+                gestures.down(e.getPointerId(i), gx(i), gy(i), t)
+                removeCallbacks(holdCheck); postDelayed(holdCheck, Gestures.HOLD_MS)
+            }
+            MotionEvent.ACTION_MOVE -> {
+                for (k in 0 until e.pointerCount) gestures.move(e.getPointerId(k), gx(k), gy(k), t)
+                gestures.moved()
+            }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> gestures.up(e.getPointerId(i), gx(i), gy(i), t)
             MotionEvent.ACTION_CANCEL -> gestures.cancel()
         }
@@ -83,7 +83,6 @@ open class GameView(context: Context, private val framebuffer: File, private val
         private var inode = 0L
         private val header = ByteBuffer.allocateDirect(100).order(ByteOrder.BIG_ENDIAN)
         private var frame = ByteBuffer.allocateDirect(0)
-        private var frames = 0
         private var fbWidth = 0; private var fbHeight = 0; private var pixels = 0
         private var viewW = 1; private var viewH = 1
         private var cropW = 0; private var cropH = 0
@@ -113,7 +112,7 @@ open class GameView(context: Context, private val framebuffer: File, private val
             if (viewW <= 0 || viewH <= 0) return
             // Every Xvfb start writes a new file; reading the previous one would show a frozen picture.
             try {
-                if (file != null && ++frames % 30 == 0 && Os.stat(framebuffer.path).st_ino != inode) close()
+                if (file != null && Os.stat(framebuffer.path).st_ino != inode) close()
                 if (file == null && !open()) { close(); return }
                 val cw = input.gameWidth.coerceIn(1, fbWidth); val ch = input.gameHeight.coerceIn(1, fbHeight)
                 val bytes = fbWidth * 4 * ch

@@ -8,12 +8,17 @@ import java.io.File
 import java.io.RandomAccessFile
 
 internal object Launch {
-    fun failure(ready: Boolean, quit: Boolean, code: Int?, error: Throwable?, denied: Boolean): String? = when {
+    /** Wine's desktop exits with 0 even when the game in it crashed; only its log tells. */
+    fun crashed(dirs: Dirs) = runCatching {
+        File(dirs.logs, "game.log").useLines { lines -> lines.any { "wine: Unhandled" in it || ":err:seh:NtRaiseException" in it } }
+    }.getOrDefault(false)
+
+    fun failure(ready: Boolean, quit: Boolean, code: Int?, error: Throwable?, denied: Boolean, crashed: Boolean = false): String? = when {
         quit -> null
         error != null -> "${error.javaClass.name}: ${error.message.orEmpty().take(1024)}"
         !ready && denied -> "Android denied /proc access to the game cursor"
         !ready -> "Game exited before input was ready"
-        code != 0 -> "Game exited unexpectedly"
+        code != 0 || crashed -> "Game exited unexpectedly"
         else -> null
     }
 
@@ -29,17 +34,16 @@ internal object Launch {
             "Storage ${context.filesDir.usableSpace shr 20} MiB free; exit code: ${code ?: "unknown"}"
     }
 
-    fun logs(dirs: Dirs) = listOf("xvfb.log", "game.log").joinToString("") { name ->
-        val tail = runCatching {
-            RandomAccessFile(File(dirs.logs, name), "r").use { file ->
-                val size = file.length()
-                val bytes = ByteArray(minOf(size, 4096).toInt())
-                file.seek(size - bytes.size); file.readFully(bytes)
-                String(bytes, Charsets.UTF_8).trimEnd().lines().takeLast(20).joinToString("\n")
-            }
-        }.getOrDefault("unavailable")
-        "\n\n$name:\n$tail"
-    }
+    private fun tail(dirs: Dirs, name: String) = runCatching {
+        RandomAccessFile(File(dirs.logs, name), "r").use { file ->
+            val size = file.length()
+            val bytes = ByteArray(minOf(size, 4096).toInt())
+            file.seek(size - bytes.size); file.readFully(bytes)
+            String(bytes, Charsets.UTF_8).trimEnd().lines().takeLast(20).joinToString("\n")
+        }
+    }.getOrDefault("unavailable")
+
+    fun logs(dirs: Dirs) = listOf("xvfb.log", "gpu.log", "game.log").joinToString("") { "\n\n$it:\n${tail(dirs, it)}" }
 
     fun save(dirs: Dirs, text: String) {
         runCatching {

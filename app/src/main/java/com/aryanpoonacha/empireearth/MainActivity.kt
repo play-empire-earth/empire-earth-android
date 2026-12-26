@@ -27,6 +27,7 @@ class MainActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var progress: ProgressBar
     private lateinit var own: CheckBox
+    private lateinit var gpu: CheckBox
     private lateinit var action: Button
     private val onExit = { refresh(); showFailure() }
 
@@ -54,6 +55,12 @@ class MainActivity : Activity() {
             buttonTintList = android.content.res.ColorStateList.valueOf(gold)
             setOnCheckedChangeListener { _, _ -> refresh() }
         }
+        gpu = CheckBox(this).apply {
+            text = "Draw on the graphics chip (fast). Untick if the picture is wrong or freezes."
+            setTextColor(parchment); textSize = 14f
+            buttonTintList = android.content.res.ColorStateList.valueOf(gold)
+            setOnClickListener { Graphics(dirs).enabled = isChecked }
+        }
         action = Button(this).apply {
             textSize = 18f; setTextColor(0xFF1B140A.toInt()); isAllCaps = false
             background = GradientDrawable().apply { cornerRadius = dp(26).toFloat(); setColor(gold) }
@@ -73,6 +80,7 @@ class MainActivity : Activity() {
         col.addView(action, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(56)).apply { topMargin = dp(16) })
         col.addView(progress, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(12)).apply { topMargin = dp(18) })
         col.addView(status)
+        col.addView(gpu)
         col.addView(help)
         col.addView(about)
         setContentView(ScrollView(this).apply { addView(col) })
@@ -122,6 +130,8 @@ class MainActivity : Activity() {
         progress.visibility = if (downloading) View.VISIBLE else View.GONE
         val ready = GameService.running || !downloading && dirs.ready
         own.visibility = if (ready) View.GONE else View.VISIBLE
+        gpu.visibility = if (!GameService.running && ready && Graphics.available(dirs)) View.VISIBLE else View.GONE
+        gpu.isChecked = Graphics(dirs).enabled
         status.text = installStatus
         when {
             installing != null -> { action.text = "Cancel"; action.isEnabled = true; action.alpha = 1f }
@@ -202,15 +212,15 @@ class MainActivity : Activity() {
             "• Touch and hold: command — move, gather, attack\n" +
             "• Drag: box-select units\n" +
             "• Two fingers: drag to move the map, pinch to zoom\n" +
-            "• Back or Menu: the game menu; hold Menu to quit; ⌨ opens the keyboard\n" +
+            "• Menu: the game menu; hold it to quit; ⌨ opens the keyboard\n" +
             "Single player only: the game's Multiplayer screen can freeze here."
         const val ABOUT = "Empire Earth for Android runs the original Empire Earth (2001) on your phone: Box64 runs " +
-            "Wine on an Ubuntu arm64 userland under proot, with software OpenGL (Mesa llvmpipe).\n\n" +
+            "Wine on an Ubuntu arm64 userland under proot, with Mesa drawing on the GPU (Adreno) or the CPU.\n\n" +
             "This is an independent, non-commercial project. It is not affiliated with, endorsed by or sponsored by " +
             "the publishers or rights holders of Empire Earth. Use requires a legitimately obtained copy of the game.\n\n" +
             "Open-source components: proot (GPL-2.0), talloc (LGPL-3.0), libandroid-shmem (BSD-3-Clause), " +
             "Box64 (MIT), Wine (LGPL-2.1), Mesa (MIT), X.Org Xvfb (MIT/X11), glibc (LGPL-2.1), Ubuntu packages " +
             "(their own licences), zstd-jni (BSD-2-Clause). Source: the projects' public repositories; the versions " +
-            "used are listed in the app's repository.\n\nSingle player only. The game's music stays off; sound effects and voices play."
+            "used are listed in the app's repository, and the notices of Mesa and Wine are in this APK under assets/licences.\n\nSingle player only. The game's music stays off; sound effects and voices play."
     }
 }

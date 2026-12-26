@@ -3,21 +3,27 @@
 ## App
 
 1. Raise `versionCode` and `versionName` in `app/build.gradle.kts`.
-2. Build and sign (the keystore and its password live outside Git):
+2. Build the GPU driver into `app/gpu/` (not in Git; a release build refuses to run without it):
 
    ```sh
-   EE_KEYSTORE=/path/ee-release.jks EE_KEYSTORE_PASSWORD=… ./gradlew :app:testDebugUnitTest :app:assembleRelease
-   cp app/build/outputs/apk/release/app-release.apk EmpireEarth.apk
-   sha256sum EmpireEarth.apk > EmpireEarth.apk.sha256
+   tools/gpu/build.sh /path/to/work       # Mesa from its release tarball, cross-compiled in Docker
    ```
 
-3. Tag and publish the release with both files:
+3. Build and sign (the keystore and its password live outside Git):
+
+   ```sh
+   EE_KEYSTORE=/path/ee-release.jks EE_KEYSTORE_PASSWORD=… ./gradlew :app:testDebugUnitTest :app:assembleRelease &&
+     cp app/build/outputs/apk/release/app-release.apk EmpireEarth.apk &&
+     sha256sum EmpireEarth.apk > EmpireEarth.apk.sha256
+   ```
+
+4. Tag and publish the release with both files:
 
    ```sh
    gh release create vX.Y EmpireEarth.apk EmpireEarth.apk.sha256 --title "Empire Earth for Android X.Y" --notes "…SHA-256…"
    ```
 
-4. Put the same `EmpireEarth.apk` on the website (below) and check it with [VERIFY.md](VERIFY.md).
+5. Put the same `EmpireEarth.apk` on the website (below) and check it with [VERIFY.md](VERIFY.md).
 
 ## Packs
 
@@ -28,6 +34,11 @@ python3 tools/build_packs.py STACK OUT     # runtime / prefix / game packs (zstd
 `STACK` holds an Ubuntu 24.04 arm64 root with the display packages (`software-display/display-root`), Box64 0.4.5
 with its glibc (`glibc/`), Wine 11.0 amd64 new-WoW64 (`wine-full/`), a Wine prefix (`glibc/wine-prefix-console`) and
 an installed Empire Earth 2.00 (`game-test/Empire Earth`). The app installs a pack again only when its SHA-256 changes.
+
+## Our Wine files
+
+`app/src/main/assets/rootfs/opt/wine` holds `wineserver` (arm64), `ddraw.dll` and `wined3d.dll` (32-bit). After
+changing `tools/wine/ee.patch`, rebuild them with `tools/wine/build.sh WORKDIR`; the pack builder uses the same files.
 
 ## Website
 

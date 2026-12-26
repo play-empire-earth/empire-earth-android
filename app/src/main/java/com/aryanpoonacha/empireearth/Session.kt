@@ -24,6 +24,7 @@ class Dirs internal constructor(val files: File, cache: File, val nativeLibs: Fi
     val prootTmp = File(cache, "proot")
     val xSocket = File(tmp, ".X11-unix/X${Session.DISPLAY}")
     val framebuffer = File(frames, "Xvfb_screen0")
+    val gpuState = File(files, "gpu-state")
     private val markers = File(files, "installed").apply { mkdirs() }
 
     val destinations = mapOf("runtime" to rootfs, "prefix" to prefix, "game" to game)
@@ -85,28 +86,56 @@ class Session(private val context: Application, private val dirs: Dirs) {
             "WINEDLLOVERRIDES" to "ddraw,wined3d=b;winemenubuilder.exe,mscoree,mshtml,iexplore.exe=d",
         )
 
-        internal fun env(totalMem: Long): Map<String, String> =
-            if (totalMem <= 4608L shl 20) BASE_ENV + ("LP_NUM_THREADS" to "2") else BASE_ENV
+        // Drawing is the slowest part of a frame, so llvmpipe gets every core; its own count misses parked ones.
+        internal fun env(cores: Int) = BASE_ENV + ("LP_NUM_THREADS" to "$cores")
+
+        /**
+         * The cores for everything but drawing: those faster than the slowest, because the game's threads hand
+         * work to each other all the time and that is slow on the slow ones. All of them where fewer than four are
+         * faster: with the game on two fast cores a match took almost twice as long to load.
+         */
+        internal fun fastCores(speeds: List<Int?>): Long {
+            val slowest = speeds.minOf { it ?: 0 }
+            val fast = speeds.indices.filter { slowest > 0 && speeds[it]!! > slowest }
+            return (if (fast.size >= 4) fast else speeds.indices.toList()).fold(0L) { mask, core -> mask or (1L shl core) }
+        }
+
+        /** Our builds of three Wine files (tools/wine), kept in the APK so that a fix needs no new runtime pack. */
+        private val WINE_FILES = listOf("bin/wineserver", "lib/wine/i386-windows/ddraw.dll", "lib/wine/i386-windows/wined3d.dll")
+            .map { "opt/wine/$it" }
     }
 
     val audio = GameAudio(File(dirs.tmp, "snd"))
     private var xvfb: Process? = null
     private var game: Process? = null
     @Volatile var exitCode: Int? = null; private set
+    @Volatile var crashed = false; private set
 
     @Volatile var quitting = false; private set
     @Volatile var ready = false; private set
     @Volatile var procDenied = false; private set
     @Volatile private var ended = false
-    private val runtimeEnv by lazy { env(Launch.memory(context).totalMem) }
+    private val gpuLog = File(dirs.logs, "gpu.log")
+    private val graphics = Graphics(dirs)
+    private val cores = Runtime.getRuntime().availableProcessors()
+    private val fastCores = java.lang.Long.toHexString(fastCores(List(cores) {
+        runCatching { File("/sys/devices/system/cpu/cpu$it/cpufreq/cpuinfo_max_freq").readText().trim().toInt() }.getOrNull()
+    }))
+    private val runtimeEnv by lazy { env(cores) + ("EE_CORES" to fastCores) }
+    @Volatile private var onGpu = false
 
     @Synchronized fun quit() {
         quitting = true
         dirs.launchDiag.delete()
     }
 
-    @Synchronized fun end() {
+    @Synchronized fun end(failed: Boolean) {
         ended = true
+        graphics.end(when {
+            ready -> !failed
+            quitting || procDenied -> null          // the player left early, or the phone hides the cursor: not the GPU's doing
+            else -> false
+        })
     }
 
     @Synchronized private fun phase(name: String) {
@@ -117,16 +146,22 @@ class Session(private val context: Application, private val dirs: Dirs) {
         if (ended || ready || quitting) return
         if (attached) {
             ready = true
+            graphics.ready()
+            if (!onGpu) spreadDrawing()
             dirs.launchDiag.delete()
         } else if (denied && !procDenied) phase("Android denied /proc access to the game cursor")
         procDenied = denied
     }
 
-    private fun proot(fakeRoot: Boolean, workdir: String, vararg command: String): ProcessBuilder {
-        val args = mutableListOf(File(dirs.nativeLibs, "libproot.so").path, "--kill-on-exit")
+    private fun proot(fakeRoot: Boolean, workdir: String, vararg command: String, gpu: Boolean = false): ProcessBuilder {
+        // While the app is in the background Android may allow it slow cores only; then this fails and the start goes on.
+        val args = mutableListOf("/system/bin/sh", "-c", "/system/bin/taskset -p $fastCores \$\$ >/dev/null 2>&1; exec \"\$@\"", "sh",
+            File(dirs.nativeLibs, "libproot.so").path, "--kill-on-exit")
         if (fakeRoot) args += "-0"
         args += listOf("-r", dirs.rootfs.path, "-b", "/dev", "-b", "/proc", "-b", "/sys",
-            "-b", "${dirs.ee.path}:/ee", "-b", "${dirs.tmp.path}:/tmp", "-w", workdir)
+            "-b", "${dirs.ee.path}:/ee", "-b", "${dirs.tmp.path}:/tmp")
+        if (gpu) args += listOf("-b", "${dirs.nativeLibs.path}:${Graphics.MOUNT}")
+        args += listOf("-w", workdir)
         args += command
         val pb = ProcessBuilder(args)
         val env = pb.environment()
@@ -134,6 +169,7 @@ class Session(private val context: Application, private val dirs: Dirs) {
         env["PROOT_LOADER"] = File(dirs.nativeLibs, "libproot-loader.so").path
         env["PROOT_TMP_DIR"] = dirs.prootTmp.path
         env.putAll(runtimeEnv)
+        if (gpu) env.putAll(Graphics.GPU_ENV)
         return pb
     }
 
@@ -152,7 +188,9 @@ class Session(private val context: Application, private val dirs: Dirs) {
         dirs.xSocket.delete(); File(dirs.tmp, ".X$DISPLAY-lock").delete(); dirs.framebuffer.delete()
         Campaigns.install(dirs.game, context.assets.open("campaigns.tsv").bufferedReader().use { it.readText() })
         musicOff()
+        servicesOff()
         File(dirs.rootfs, "etc/asound.conf").writeText(GameAudio.ASOUND)
+        WINE_FILES.forEach(::installWineFile)
         audio.start()
         xvfb = proot(true, "/ee", "/usr/bin/Xvfb", ":$DISPLAY", "-screen", "0", "${WIDTH}x${HEIGHT}x24", "-nolisten", "tcp",
             "-nolock", "-fp", "built-ins", "-fbdir", "/ee/fb")
@@ -168,11 +206,30 @@ class Session(private val context: Application, private val dirs: Dirs) {
         }
         check(!quitting && xvfb!!.isAlive) { "the display exited during startup" }
         exitCode = null
+        phase("testing the GPU")
+        gpuLog.writeText("Not tried: no Adreno GPU, switched off, or it failed before")
+        onGpu = Graphics.available(dirs) && graphics.begin(::gpuWorks)
+        check(!quitting)
         phase("launching game")
-        // Without a virtual desktop the game finds no usable display mode and crashes before the menu.
-        game = proot(false, "/ee/prefix/drive_c/Empire Earth", "/opt/ee/run-box64", "/opt/wine/bin/wine", "explorer", "/desktop=EE,${WIDTH}x$HEIGHT",
-            "C:\\Empire Earth\\Empire Earth.exe")
+        // Without a virtual desktop the game finds no usable display mode and crashes before the menu. The full path
+        // keeps Wine from starting explorer through start.exe, which would stay in memory as long as the game.
+        game = proot(false, "/ee/prefix/drive_c/Empire Earth", "/opt/ee/run-box64", "/opt/wine/bin/wine", "C:\\windows\\explorer.exe", "/desktop=EE,${WIDTH}x$HEIGHT",
+            "C:\\Empire Earth\\Empire Earth.exe", gpu = onGpu)
             .redirectErrorStream(true).redirectOutput(File(dirs.logs, "game.log")).start()
+    }
+
+    /** Draws a test picture on the GPU in the game's own environment; its one-line verdict goes to gpu.log. */
+    private fun gpuWorks(): Boolean {
+        for ((name, text) in Graphics.MANIFESTS) File(dirs.ee, name).writeText(text)
+        val probe = proot(false, "/ee", Graphics.PROBE_PATH, gpu = true).redirectErrorStream(true).redirectOutput(gpuLog).start()
+        // It ends itself after 15 s. If even that fails it is stuck in the driver: give up this start, which ends every
+        // process, rather than run the game beside it. The next start then uses the CPU.
+        val deadline = SystemClock.elapsedRealtime() + 30_000
+        while (!probe.waitFor(100, TimeUnit.MILLISECONDS)) {
+            check(!quitting)
+            check(SystemClock.elapsedRealtime() < deadline) { "The GPU test did not finish. The next start draws on the CPU." }
+        }
+        return probe.exitValue() == 0
     }
 
     /** Blocks until the game exits, then takes the display down with it. */
@@ -184,8 +241,21 @@ class Session(private val context: Application, private val dirs: Dirs) {
                 if (quitting) return -1
                 check(xvfb?.isAlive == true) { "the display exited unexpectedly" }
             }
+            crashed = Launch.crashed(dirs)
             return process.exitValue().also { exitCode = it }
         } finally { stopAll() }
+    }
+
+    private fun installWineFile(path: String) {
+        val ours = context.assets.open("rootfs/$path").use { it.readBytes() }
+        val target = File(dirs.rootfs, path)
+        if (target.isFile && target.readBytes().contentEquals(ours)) return
+        // Box64 would run its old translation of a new file that happens to have the same length.
+        File(dirs.home, ".cache/box64").deleteRecursively()
+        val temp = File(target.path + ".new")
+        temp.writeBytes(ours)
+        Os.chmod(temp.path, "755".toInt(8))
+        check(temp.renameTo(target)) { "Cannot install $path" }
     }
 
     /**
@@ -193,26 +263,65 @@ class Session(private val context: Application, private val dirs: Dirs) {
      * (page fault in dmime performance_Release), so the game's own "Music Enabled" option stays off. The game
      * writes its options back on exit, so this runs before every start, while Wine is not running.
      */
-    private fun musicOff() {
-        val reg = File(dirs.prefix, "user.reg")
-        check(reg.isFile && reg.canRead() && reg.length() > 0) { "Missing or empty user.reg" }
+    private fun musicOff() = editRegistry("user.reg") {
+        it.replace("\"Music Enabled\"=dword:00000001", "\"Music Enabled\"=dword:00000000")
+    }
+
+    /** Wine starts these with every program; the game needs none of them. Each is a process or two of its own. */
+    private fun servicesOff() = editRegistry("system.reg", ::disableServices)
+
+    private fun editRegistry(name: String, edit: (String) -> String) {
+        val reg = File(dirs.prefix, name)
+        check(reg.isFile && reg.canRead() && reg.length() > 0) { "Missing or empty $name" }
         val text = reg.readText(Charsets.ISO_8859_1)
-        val fixed = text.replace("\"Music Enabled\"=dword:00000001", "\"Music Enabled\"=dword:00000000")
+        val fixed = edit(text)
         if (fixed != text) {
-            val tmp = File(dirs.prefix, "user.reg.new")
+            val tmp = File(dirs.prefix, "$name.new")
             tmp.writeText(fixed, Charsets.ISO_8859_1)
-            check(tmp.renameTo(reg)) { "Cannot update user.reg" }
+            check(tmp.renameTo(reg)) { "Cannot update $name" }
         }
     }
 
     /** Ends the game and everything it started: every process of this app except the app itself. */
     private fun stopAll() {
-        try { killChildren() } finally {
+        try { if (quitting) saveTranslations(); killChildren() } finally {
             game?.destroyForcibly(); xvfb?.destroyForcibly()
             xvfb = null; game = null
             audio.stop()
         }
     }
+
+    /**
+     * Box64 writes the code it translated to its cache when a program exits by itself or gets SIGQUIT, never on
+     * SIGTERM. Without this the next start translates the game and Wine's Direct3D all over again.
+     */
+    private fun saveTranslations() {
+        val game = gameProcess() ?: return
+        runCatching { Os.kill(game.name.toInt(), OsConstants.SIGQUIT) }
+        val deadline = SystemClock.elapsedRealtime() + 5_000
+        while (runsGame(game) && SystemClock.elapsedRealtime() < deadline) Thread.sleep(50)
+    }
+
+    /**
+     * Our wineserver keeps the game on [fastCores] (docs/HOW-IT-WORKS.md). llvmpipe's drawing threads inherit that, but
+     * they gain from every core.
+     */
+    private fun spreadDrawing() {
+        val all = java.lang.Long.toHexString((1L shl cores) - 1)
+        File(gameProcess() ?: return, "task").listFiles()?.forEach { thread ->
+            runCatching {
+                if (File(thread, "comm").readText().startsWith("llvmpipe-"))
+                    ProcessBuilder("/system/bin/taskset", "-p", all, thread.name).start().waitFor()
+            }
+        }
+    }
+
+    private fun gameProcess() = File("/proc").listFiles { f -> f.name.all(Char::isDigit) }?.firstOrNull(::runsGame)
+
+    /** Only the game itself maps its program file; Wine's helpers just name it. A process that has ended maps nothing. */
+    private fun runsGame(process: File) = runCatching {
+        Os.stat(process.path).st_uid == Os.getuid() && File(process, "maps").readText().contains("/Empire Earth.exe")
+    }.getOrDefault(false)
 
     private fun killChildren() {
         val me = Os.getpid()
@@ -228,3 +337,8 @@ class Session(private val context: Application, private val dirs: Dirs) {
         }
     }
 }
+
+private val UNUSED_SERVICE = Regex("""(\\\\Services\\\\(?:Eventlog|PlugPlay|NDIS|nsiproxy)\][^\[]*?"Start"=dword:)0000000[0-3]""")
+
+/** Sets the start type of the services in system.reg that a game does not need to 4, "disabled". */
+internal fun disableServices(registry: String) = UNUSED_SERVICE.replace(registry, "$1" + "00000004")

@@ -12,13 +12,13 @@
 </p>
 
 This app does not reimplement the game. It runs your copy of the original `Empire Earth.exe` on the phone:
-Box64 translates the x86 game and Wine to ARM, Xvfb and Mesa draw it in software, and the app shows the picture
-and turns touch into the game's own mouse and keys.
+Box64 translates the x86 game and Wine to ARM, Mesa draws it (on the GPU of phones with a supported Adreno, otherwise
+in software), and the app shows the picture and turns touch into the game's own mouse and keys.
 
 | | |
 |---|---|
 | Phones | Android 10 or newer, 64-bit ARM (v1.0.2 verified on Galaxy S9+ / Android 10 and Galaxy S10e / Android 12; v1.0 verified on Pixel 9a / Android 16) |
-| Download | a 3 MB app, then 570 MB of game and runtime on first start (about 2.5 GB on disk) |
+| Download | an 11 MB app, then 570 MB of game and runtime on first start (about 2.5 GB on disk) |
 | Plays | single player: random maps, campaigns, scenarios, saved games |
 | Sound | sound effects and voices; the game's music option stays off ([why](docs/HOW-IT-WORKS.md#sound)) |
 | Not supported | multiplayer (the game's online screen freezes under the app) |
@@ -41,7 +41,7 @@ The [latest release](https://github.com/play-empire-earth/empire-earth-android/r
 | Drag | box select |
 | Two-finger drag | pan the map |
 | Pinch | zoom |
-| Side keys | Menu (Esc; hold to quit), keyboard, Enter, zoom, H (Capitol) |
+| Side keys | Menu (F10; hold to quit), keyboard, Enter, zoom, H (Capitol) |
 | Back | Esc |
 
 ## What is in this repository
@@ -50,7 +50,7 @@ The [latest release](https://github.com/play-empire-earth/empire-earth-android/r
 |---|---|
 | [`app/`](app) | the Android app (Kotlin, no third-party UI code) |
 | [`app/src/main/jniLibs/`](app/src/main/jniLibs) | proot and its two libraries, prebuilt from Termux packages ([notices](THIRD-PARTY-NOTICES.md)) |
-| [`tools/`](tools) | builds the download packs and the website upload |
+| [`tools/`](tools) | builds the download packs, the website upload and the [GPU driver](tools/gpu) the APK carries |
 | [`site/`](site) | the download page at ee-android.pages.dev |
 | [`touchtest/`](touchtest) | test-only helper that injects real multi-finger touch |
 
